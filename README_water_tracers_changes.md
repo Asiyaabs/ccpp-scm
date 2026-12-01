@@ -7,7 +7,7 @@ isotopes later) in CCPP-SCM v8.0.0 with the `SCM_GFS_v17_p8_ugwpv1` suite.
 |---|---|
 | **SCM repository** | [Asiyaabs/ccpp-scm](https://github.com/Asiyaabs/ccpp-scm), branch `feature/water-tracers` |
 | **Physics repository** | [Asiyaabs/ccpp-physics](https://github.com/Asiyaabs/ccpp-physics), branch `feature/water-tracers` (submodule `ccpp/physics`) |
-| **Base** | CCPP-SCM v8.0.0 (`70dd01b`), CCPP-Physics v8.0.0 (`2a66945`) |
+| **Base** | CCPP-SCM v8.0.0 (`70dd01b`), CCPP-Physics v8.0.0 (`2a66945`); since 2026-11-30 merged with NCAR `main` (SCM `23afadd4`, Physics `b332cc84`), §7 |
 | **Overview / user guide** | [`README_water_tracers.md`](README_water_tracers.md) |
 
 ---
@@ -934,6 +934,25 @@ Tests (`arm_sgp_summer_1997_A`, `--n_itt_out 1`, 3 species, `'zero'` tags):
 | H2O sets and model unchanged | `notes/check_iso.py <new> scm/run/output_sgpA_h2o_only_ref.nc --alpha` | 0 of 165 reference fields differ; isotope values finite; 0 ≤ isotope tag ≤ isotope bulk |
 | Isotope budget | `notes/budget_tags.py <new>` | R of HDO and H218O as small as that of H2O (0.35 mm) |
 | Physics vs theory | `notes/plot_isotopes.py <new>` | fresh cloud condensate on the equilibrium line ε = 1000(α(T) − 1); vapour depleted with height, between no depletion and Rayleigh; rain enriched over vapour; vapour d-excess near 0 (no kinetic effects yet) |
+
+### Update to NCAR `main` (2026-11-30)
+
+Both repositories were merged with NCAR `main`: SCM 20 commits (RAS removed, `GFS_typedefs` renames,
+GitHub templates), Physics 2 commits (ufs/dev PR384, PR387/395: SAMF precision kind `conv_wp` in the
+new `mo_conv_kind.F90`, RAS and `cu_ntiedtke_post` removed, interstitial changes). Git merged all
+files except `samfdeepcnv.f/.meta` and `samfshalcnv.f/.meta` (13 conflicts, all where tracer lines
+sit next to model lines NCAR rewrote): resolved by taking NCAR's model lines and keeping every
+tracer line in the same place (tracer block before the rain reset, and between `ten_t` and
+`ten_q`/`dqtr` at the end). Both files then differ from NCAR `main` by exactly the tracer additions
+they had before (+302/−1 deep, +243/−1 shallow: the tracer arguments before `errmsg, errflg`).
+Needs cmake (new file, `.meta` changes).
+
+| Test | Result |
+|---|---|
+| Tagging off, `flux_chaz_2022081500` and `twpice` | ✅ `output.nc` byte-identical to the v8.0.0 baseline: the update does not change this suite's answers |
+| Tagging off vs on, same cases | ✅ all model fields identical (143 / 137 fields) |
+| SGP A model fields, before vs after the update | ✅ 137 of 137 identical |
+| Tagging on: `flux_chaz_2022081500`, `twpice`, `flux_burt_2023031400`, `flux_fred_2023031400`, `arm_sgp_summer_1997_A` (output every step) | ✅ H2O bulk = model (0 bad points), isotopes pass; same numbers as before the update |
 
 ---
 

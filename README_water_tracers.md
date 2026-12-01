@@ -11,7 +11,8 @@ They answer questions the model water alone cannot:
   with isotope observations. (Equilibrium fractionation in place; kinetic effects and
   surface isotope values next.)
 
-This branch adds water tracers to CCPP-SCM v8.0.0 with the `SCM_GFS_v17_p8_ugwpv1` suite,
+This branch adds water tracers to CCPP-SCM v8.0.0 (merged with NCAR `main` on 2026-11-30) with the
+`SCM_GFS_v17_p8_ugwpv1` suite,
 following the iCESM / iCAM approach.
 
 | | |
