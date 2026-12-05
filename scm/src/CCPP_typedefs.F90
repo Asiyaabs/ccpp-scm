@@ -236,6 +236,9 @@ module CCPP_typedefs
     real (kind=kind_phys), pointer      :: wtr_rainmp(:,:)    => null()  !< explicit rain of water tracers (m)
     real (kind=kind_phys), pointer      :: wtr_snowmp(:,:)    => null()  !< explicit snow + ice + graupel of water tracers (m)
     real (kind=kind_phys), pointer      :: wtr_qflx(:,:)      => null()  !< surface upward water flux of water tracers (kg m-2 s-1)
+    real (kind=kind_phys), pointer      :: wtr_evap_lnd(:,:)  => null()  !< surface upward water flux of water tracers over land (kg kg-1 m s-1)
+    real (kind=kind_phys), pointer      :: wtr_frac_lnd(:)    => null()  !< weight of the land flux in the composite evap
+    real (kind=kind_phys), pointer      :: wtr_lnd_flx(:,:,:) => null()  !< land water fluxes of water tracers (mm s-1)
     real (kind=kind_phys), pointer      :: rainmcadj(:)       => null()  !<
     real (kind=kind_phys), pointer      :: rainp(:,:)         => null()  !<
     real (kind=kind_phys), pointer      :: rb(:)              => null()  !<
@@ -592,6 +595,9 @@ contains
     allocate (Interstitial%wtr_rainmp      (ixs:ixe,Model%wtr_nset))
     allocate (Interstitial%wtr_snowmp      (ixs:ixe,Model%wtr_nset))
     allocate (Interstitial%wtr_qflx        (ixs:ixe,Model%wtr_nset))
+    allocate (Interstitial%wtr_evap_lnd    (ixs:ixe,Model%wtr_nset))
+    allocate (Interstitial%wtr_frac_lnd    (ixs:ixe))
+    allocate (Interstitial%wtr_lnd_flx     (ixs:ixe,Model%wtr_nlflx,Model%wtr_nset))
     allocate (Interstitial%rainmcadj       (ixs:ixe))
     allocate (Interstitial%rainp           (ixs:ixe,Model%levs))
     allocate (Interstitial%rb              (ixs:ixe))
@@ -958,6 +964,9 @@ contains
     deallocate (Interstitial%wtr_rainmp)
     deallocate (Interstitial%wtr_snowmp)
     deallocate (Interstitial%wtr_qflx)
+    deallocate (Interstitial%wtr_evap_lnd)
+    deallocate (Interstitial%wtr_frac_lnd)
+    deallocate (Interstitial%wtr_lnd_flx)
     deallocate (Interstitial%rainmcadj)
     deallocate (Interstitial%rainp)
     deallocate (Interstitial%rb)
@@ -1529,6 +1538,9 @@ contains
     Interstitial%wtr_rainmp      = clear_val
     Interstitial%wtr_snowmp      = clear_val
     Interstitial%wtr_qflx        = clear_val
+    Interstitial%wtr_evap_lnd    = clear_val
+    Interstitial%wtr_frac_lnd    = clear_val
+    Interstitial%wtr_lnd_flx     = clear_val
     Interstitial%rainmcadj       = clear_val
     Interstitial%rainp           = clear_val
     Interstitial%rb              = clear_val

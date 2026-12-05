@@ -1681,6 +1681,27 @@
   dimensions = (horizontal_dimension,number_of_water_tracer_sets)
   type = real
   kind = kind_phys
+[wtr_evap_lnd]
+  standard_name = kinematic_surface_upward_water_flux_of_water_tracers_over_land
+  long_name = kinematic surface upward water flux of each water tracer set over land
+  units = kg kg-1 m s-1
+  dimensions = (horizontal_dimension,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+[wtr_frac_lnd]
+  standard_name = land_weight_of_surface_upward_water_flux_for_water_tracers
+  long_name = weight of the land flux in the composite surface upward water flux
+  units = frac
+  dimensions = (horizontal_dimension)
+  type = real
+  kind = kind_phys
+[wtr_lnd_flx]
+  standard_name = land_water_fluxes_of_water_tracers
+  long_name = land water fluxes of each water tracer set (canopy evap, transpiration, soil evap, snow sublimation, dew, runoff, precipitation)
+  units = mm s-1
+  dimensions = (horizontal_dimension,number_of_water_tracer_land_fluxes,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
 [rainmcadj]
   standard_name = lwe_thickness_of_moist_convective_adj_precipitation_amount
   long_name = adjusted moist convective rainfall amount on physics timestep

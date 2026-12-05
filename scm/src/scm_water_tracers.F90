@@ -5,18 +5,23 @@
 !!  - wtr_host_init:     initial values, once after ccpp_physics_init
 !!  - wtr_host_forcing:  large-scale forcing of the vapour tracers, after apply_forcing_DEPHY
 !!  - wtr_host_clip:     0 <= tag <= bulk, after the physics of each time step
+!!  - wtr_host_land_init: initial tracer water in the Noah-MP land stores, after wtr_host_init
+!!  - wtr_host_land_save: tracer precipitation of the step, for Noah-MP in the next step
 !!  - wtr_output_init / wtr_output_append: water tracer fields in output.nc
 !! The namelist choices are kept in wtr_host_cfg (read in scm_input, add_water_tracers).
 module scm_water_tracers
 
   use scm_kinds,            only: dp
   use water_tracers_config, only: wtr_config_type, wtr_kind_bulk, wtr_kind_tag, wtr_species_h2o
+  use water_tracers_land,   only: wtr_lflx_can, wtr_lflx_tran, wtr_lflx_soil, wtr_lflx_snow, wtr_lflx_dew, &
+                                  wtr_lflx_runoff, wtr_lflx_prcp
   use water_tracers_utils,  only: wtr_transfer, wtr_col_ratio, wtr_qmin_ratio
 
   implicit none
   private
 
   public :: wtr_host_cfg, wtr_host_init, wtr_host_forcing, wtr_host_clip
+  public :: wtr_host_land_init, wtr_host_land_save
   public :: wtr_output_init, wtr_output_append
 
   type(wtr_config_type), save :: wtr_host_cfg  !< namelist choices, set in scm_input
@@ -146,6 +151,80 @@ contains
     end do
   end subroutine wtr_host_clip
 
+  !> Model water of the Noah-MP land stores of column i (mm): canopy, snow, soil layers, aquifer
+  !! (the stores of water_tracers_land, as in Noah-MP's water balance check)
+  subroutine lnd_stores(physics, i, wl)
+    use scm_type_defs, only: physics_type
+    type(physics_type), intent(in)  :: physics
+    integer,            intent(in)  :: i
+    real(dp),           intent(out) :: wl(:)
+    integer  :: k, km
+    real(dp) :: dz
+
+    associate (Model => physics%Model, Sfcprop => physics%Sfcprop)
+      km = Model%lsoil_lsm
+      wl(1) = Sfcprop%canliqxy(i) + Sfcprop%canicexy(i)
+      wl(2) = Sfcprop%weasd(i)
+      do k = 1, km
+        if (k == 1) then
+          dz = -Model%zs(1)
+        else
+          dz = Model%zs(k-1) - Model%zs(k)
+        end if
+        wl(2+k) = Sfcprop%smc(i,k)*dz*1000.0_dp
+      end do
+      wl(km+3) = Sfcprop%waxy(i)
+    end associate
+  end subroutine lnd_stores
+
+  !> Initial tracer water in the Noah-MP land stores (Noah-MP only): bulk sets = model land
+  !! water x (1 + delta/1000), with delta = wtr_lnd_init_dD / wtr_lnd_init_d18O for isotopes and
+  !! 0 for H2O; tags as their atmosphere (wtr_init_tags: 0, the bulk set, or a fraction of it).
+  !! Called after wtr_host_init.
+  subroutine wtr_host_land_init(physics)
+    use scm_type_defs, only: physics_type
+    type(physics_type), intent(inout) :: physics
+
+    integer  :: s, i
+    real(dp) :: r
+    real(dp) :: wl(physics%Model%wtr_nlnd)
+
+    associate (Model => physics%Model, Sfcprop => physics%Sfcprop)
+      Sfcprop%wtr_lnd = 0.0_dp
+      if (Model%lsm /= Model%lsm_noahmp) return
+      do s = 1, Model%wtr_nset
+        r = 1.0_dp + wtr_host_cfg%lnd_init_delta(Model%wtr_species(s))/1000.0_dp
+        if (Model%wtr_kind(s) /= wtr_kind_bulk) then
+          select case (trim(wtr_host_cfg%init_tags))
+          case ('bulk')
+          case ('fraction')
+            r = r*wtr_host_cfg%init_frac
+          case default
+            r = 0.0_dp
+          end select
+        end if
+        do i = 1, size(Sfcprop%wtr_lnd, 1)
+          call lnd_stores(physics, i, wl)
+          Sfcprop%wtr_lnd(i,:,s) = r*wl
+        end do
+      end do
+    end associate
+  end subroutine wtr_host_land_init
+
+  !> After the physics: tracer precipitation of this step (m), which Noah-MP gets in the next
+  !! step (as the model's draincprv, drainncprv)
+  subroutine wtr_host_land_save(physics)
+    use scm_type_defs, only: physics_type
+    type(physics_type), intent(inout) :: physics
+    integer :: s
+
+    associate (Model => physics%Model, Sfcprop => physics%Sfcprop, Int => physics%Interstitial(1))
+      do s = 1, Model%wtr_nset
+        Sfcprop%wtr_prcp_prv(:,s) = Int%wtr_raincd(:,s) + Int%wtr_raincs(:,s) + Int%wtr_rainmp(:,s) + Int%wtr_snowmp(:,s)
+      end do
+    end associate
+  end subroutine wtr_host_land_save
+
   !> Set name of set s (e.g. H2O, H2O_COL): its vapour tracer name without 'qv_'
   function set_name(Model, s)
     use GFS_typedefs, only: GFS_control_type
@@ -158,13 +237,14 @@ contains
   !> Define the water tracer fields in output.nc:
   !! model precipitation and surface water flux (CAM names), and per water tracer set its
   !! 6 phases and its precipitation and surface flux (iCESM names: r/s convective rain/snow,
-  !! R/S large-scale rain/snow).
-  subroutine wtr_output_init(ncid, time_inst_id, hor_dim_id, vert_dim_id, Model)
+  !! R/S large-scale rain/snow). With Noah-MP also the land stores and land fluxes, of the model
+  !! and of each set (water_tracers_land).
+  subroutine wtr_output_init(ncid, time_inst_id, hor_dim_id, vert_dim_id, vert_dim_soil_id, Model)
     use netcdf,       only: NF90_FLOAT
     use NetCDF_def,   only: NetCDF_def_var
     use GFS_typedefs, only: GFS_control_type
 
-    integer,                intent(in) :: ncid, time_inst_id, hor_dim_id, vert_dim_id
+    integer,                intent(in) :: ncid, time_inst_id, hor_dim_id, vert_dim_id, vert_dim_soil_id
     type(GFS_control_type), intent(in) :: Model
 
     integer           :: dummy_id, s, p
@@ -190,7 +270,45 @@ contains
       call NetCDF_def_var(ncid, 'PRECSL_'//trim(sn)//'S', NF90_FLOAT, "large-scale snow + ice + graupel rate of water tracer set "//trim(sn), "m s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
       call NetCDF_def_var(ncid, 'QFLX_'//trim(sn),        NF90_FLOAT, "surface upward water flux of water tracer set "//trim(sn),      "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
     end do
+
+    if (Model%lsm == Model%lsm_noahmp) then
+      call lnd_def(ncid, '', 'the model', .true., time_inst_id, hor_dim_id, vert_dim_soil_id)
+      do s = 1, Model%wtr_nset
+        sn = set_name(Model, s)
+        call lnd_def(ncid, '_'//trim(sn), 'water tracer set '//trim(sn), .false., time_inst_id, hor_dim_id, vert_dim_soil_id)
+      end do
+    end if
   end subroutine wtr_output_init
+
+  !> Land store and land flux fields of the model (sfx = '') or of one set (sfx = '_<set>').
+  !! The model has Noah-MP's own fluxes (ground evaporation LEDIR not split, no dew field, runoff);
+  !! a set has the fluxes of water_tracers_land (ground evaporation split into soil and snow, dew
+  !! and frost, runoff, and the precipitation reaching the land in this step, i.e. the
+  !! precipitation of the previous step). For the model's split use the H2O bulk set.
+  subroutine lnd_def(ncid, sfx, who, model, time_inst_id, hor_dim_id, vert_dim_soil_id)
+    use netcdf,     only: NF90_FLOAT
+    use NetCDF_def, only: NetCDF_def_var
+    integer,          intent(in) :: ncid, time_inst_id, hor_dim_id, vert_dim_soil_id
+    character(len=*), intent(in) :: sfx, who
+    logical,          intent(in) :: model
+    integer :: dummy_id
+
+    call NetCDF_def_var(ncid, 'LWCAN'//sfx,   NF90_FLOAT, "canopy water (liquid + ice) of "//who,           "mm",         dummy_id, (/ hor_dim_id, time_inst_id /))
+    call NetCDF_def_var(ncid, 'LWSNOW'//sfx,  NF90_FLOAT, "snow pack water of "//who,                       "mm",         dummy_id, (/ hor_dim_id, time_inst_id /))
+    call NetCDF_def_var(ncid, 'LWSOIL'//sfx,  NF90_FLOAT, "soil layer water (liquid + ice) of "//who,       "mm",         dummy_id, (/ hor_dim_id, vert_dim_soil_id, time_inst_id /))
+    call NetCDF_def_var(ncid, 'LWAQ'//sfx,    NF90_FLOAT, "aquifer water of "//who,                         "mm",         dummy_id, (/ hor_dim_id, time_inst_id /))
+    call NetCDF_def_var(ncid, 'LECAN'//sfx,   NF90_FLOAT, "canopy evaporation (< 0: dew) of "//who,         "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+    call NetCDF_def_var(ncid, 'LETRAN'//sfx,  NF90_FLOAT, "transpiration of "//who,                         "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+    call NetCDF_def_var(ncid, 'LRUNOFF'//sfx, NF90_FLOAT, "runoff (surface + baseflow) of "//who,           "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+    if (model) then
+      call NetCDF_def_var(ncid, 'LEDIR'//sfx, NF90_FLOAT, "ground evaporation (soil + snow, < 0: dew/frost) of "//who, "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+    else
+      call NetCDF_def_var(ncid, 'LESOIL'//sfx, NF90_FLOAT, "bare-soil evaporation of "//who,                "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+      call NetCDF_def_var(ncid, 'LESNOW'//sfx, NF90_FLOAT, "snow sublimation of "//who,                     "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+      call NetCDF_def_var(ncid, 'LDEW'//sfx,   NF90_FLOAT, "dew and frost onto the land of "//who,          "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+      call NetCDF_def_var(ncid, 'LPRCP'//sfx,  NF90_FLOAT, "precipitation reaching the land in this step of "//who, "kg m-2 s-1", dummy_id, (/ hor_dim_id, time_inst_id /))
+    end if
+  end subroutine lnd_def
 
   !> Write the water tracer fields (instantaneous: precipitation of the last time step / dt)
   subroutine wtr_output_append(ncid, scm_state, physics)
@@ -202,11 +320,12 @@ contains
     type(scm_state_type), intent(in) :: scm_state
     type(physics_type),   intent(in) :: physics
 
-    integer           :: s, p, itrc
+    integer           :: s, p, itrc, i, km
     real(dp)          :: inv_dt
     real(dp), dimension(scm_state%n_cols) :: rho, cnv, frozen_mp
     logical,  dimension(scm_state%n_cols) :: cold
     character(len=32) :: sn
+    real(dp), dimension(scm_state%n_cols, physics%Model%wtr_nlnd) :: wl
 
     associate (Model => physics%Model, Sfcprop => physics%Sfcprop, Diag => physics%Diag, &
                Statein => physics%Statein, Int => physics%Interstitial(1))
@@ -240,6 +359,36 @@ contains
         call NetCDF_put_var(ncid, 'PRECSL_'//trim(sn)//'S', Int%wtr_snowmp(:,s)*inv_dt,      scm_state%itt_out)
         call NetCDF_put_var(ncid, 'QFLX_'//trim(sn),        Int%wtr_qflx(:,s),               scm_state%itt_out)
       end do
+
+      if (Model%lsm == Model%lsm_noahmp) then
+        ! the model: stores and Noah-MP's fluxes
+        km = Model%lsoil_lsm
+        do i = 1, scm_state%n_cols
+          call lnd_stores(physics, i, wl(i,:))
+        end do
+        call NetCDF_put_var(ncid, 'LWCAN',   wl(:,1),                       scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LWSNOW',  wl(:,2),                       scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LWSOIL',  wl(:,3:km+2),                  scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LWAQ',    wl(:,km+3),                    scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LECAN',   Int%ecan(:),                   scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LETRAN',  Int%etran(:),                  scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LEDIR',   Int%edir(:),                   scm_state%itt_out)
+        call NetCDF_put_var(ncid, 'LRUNOFF', Int%runoff(:) + Int%drain(:),  scm_state%itt_out)
+        do s = 1, Model%wtr_nset
+          sn = set_name(Model, s)
+          call NetCDF_put_var(ncid, 'LWCAN_'//trim(sn),   Sfcprop%wtr_lnd(:,1,s),                 scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LWSNOW_'//trim(sn),  Sfcprop%wtr_lnd(:,2,s),                 scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LWSOIL_'//trim(sn),  Sfcprop%wtr_lnd(:,3:km+2,s),            scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LWAQ_'//trim(sn),    Sfcprop%wtr_lnd(:,km+3,s),              scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LECAN_'//trim(sn),   Int%wtr_lnd_flx(:,wtr_lflx_can,s),      scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LETRAN_'//trim(sn),  Int%wtr_lnd_flx(:,wtr_lflx_tran,s),     scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LESOIL_'//trim(sn),  Int%wtr_lnd_flx(:,wtr_lflx_soil,s),     scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LESNOW_'//trim(sn),  Int%wtr_lnd_flx(:,wtr_lflx_snow,s),     scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LDEW_'//trim(sn),    Int%wtr_lnd_flx(:,wtr_lflx_dew,s),      scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LRUNOFF_'//trim(sn), Int%wtr_lnd_flx(:,wtr_lflx_runoff,s),   scm_state%itt_out)
+          call NetCDF_put_var(ncid, 'LPRCP_'//trim(sn),   Int%wtr_lnd_flx(:,wtr_lflx_prcp,s),     scm_state%itt_out)
+        end do
+      end if
 
     end associate
   end subroutine wtr_output_append

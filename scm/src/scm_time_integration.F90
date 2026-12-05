@@ -6,7 +6,7 @@ module scm_time_integration
 use iso_fortran_env, only: error_unit
 use scm_kinds, only: sp, dp, qp
 use scm_forcing, only: apply_forcing_DEPHY
-use scm_water_tracers, only: wtr_host_forcing, wtr_host_clip
+use scm_water_tracers, only: wtr_host_forcing, wtr_host_clip, wtr_host_land_save
 
 use :: scm_ccpp_cap,                  &
        only: ccpp_physics_timestep_init, &
@@ -144,6 +144,7 @@ subroutine do_time_step(scm_state, physics, in_spinup)
   scm_state%state_T(:,:,1) = scm_state%state_T(:,:,2)
   scm_state%state_tracer(:,:,:,1) = scm_state%state_tracer(:,:,:,2)
   if (physics%Model%tagging) call wtr_host_clip(scm_state, physics%Model)
+  if (physics%Model%tagging) call wtr_host_land_save(physics)
   scm_state%state_u(:,:,1) = scm_state%state_u(:,:,2)
   scm_state%state_v(:,:,1) = scm_state%state_v(:,:,2)
 

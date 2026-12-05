@@ -10,6 +10,7 @@
   dependencies = SFC_Models/Land/Noahmp/lnd_iau_mod.F90
   dependencies = Interstitials/UFS_SCM_NEPTUNE/GFS_ccpp_suite_sim_pre.F90
   dependencies = tools/water_tracers_config.F90,tools/water_isotopes.F90,tools/water_tracers_utils.F90
+  dependencies = tools/water_tracers_land.F90
 
 [ccpp-arg-table]
   name = GFS_typedefs
@@ -1678,6 +1679,20 @@
   type = real
   kind = kind_phys
   active = (control_for_land_surface_scheme == identifier_for_noahmp_land_surface_scheme)
+[wtr_lnd]
+  standard_name = water_tracers_in_land_water_stores
+  long_name = water of each water tracer set in the land stores (canopy, snow, soil layers, aquifer)
+  units = mm
+  dimensions = (horizontal_dimension,number_of_water_tracer_land_stores,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
+[wtr_prcp_prv]
+  standard_name = lwe_thickness_of_precipitation_amount_of_water_tracers_on_previous_timestep
+  long_name = precipitation of each water tracer set in the previous time step
+  units = m
+  dimensions = (horizontal_dimension,number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
 [wtxy]
   standard_name = water_storage_in_aquifer_and_saturated_soil
   long_name = water storage in aquifer and saturated soil
@@ -7149,6 +7164,18 @@
   long_name = bulk set of each water tracer set (0 means the model water)
   units = index
   dimensions = (number_of_water_tracer_sets)
+  type = integer
+[wtr_nlnd]
+  standard_name = number_of_water_tracer_land_stores
+  long_name = number of land water stores of the water tracers (canopy, snow, soil layers, aquifer)
+  units = count
+  dimensions = ()
+  type = integer
+[wtr_nlflx]
+  standard_name = number_of_water_tracer_land_fluxes
+  long_name = number of land water fluxes of the water tracers
+  units = count
+  dimensions = ()
   type = integer
 [ntwa]
   standard_name = index_of_mass_number_concentration_of_hygroscopic_aerosols_in_tracer_concentration_array

@@ -27,6 +27,12 @@ following the iCESM / iCAM approach.
 > 2023-03-14) that needed two fixes on 2026-11-24/25 (see the change log). Isotopes (HDO,
 > H₂¹⁸O) have equilibrium fractionation; all their sources still enter at δ = 0, so absolute δ
 > values are not realistic yet. The surface schemes (ocean, sea ice, Noah-MP) are next. See [Roadmap](#roadmap).
+>
+> **Noah-MP land (code of 2026-12-04, not built or tested yet):** the tracers now also live in the
+> Noah-MP water stores (canopy, snow, soil layers, aquifer). Over land the surface flux of each set
+> comes from these stores: isotopes with their own surface values (Craig-Gordon for bare-soil
+> evaporation, no fractionation for transpiration), and isotope tags take the land flux of their
+> bulk set. See [Land (Noah-MP)](#land-noah-mp).
 
 ---
 
@@ -37,6 +43,7 @@ following the iCESM / iCAM approach.
 - [Namelist options](#namelist-options)
 - [Output](#output)
 - [Tracer sets and names](#tracer-sets-and-names)
+- [Land (Noah-MP)](#land-noah-mp)
 - [For developers: using the tracers in a scheme](#for-developers-using-the-tracers-in-a-scheme)
 - [Roadmap](#roadmap)
 - [References](#references)
@@ -106,7 +113,10 @@ tracers are off.
 | `wtr_bulk_check` | `.true.` | Carry the `H2O` bulk check set |
 | `wtr_init_tags` | `'zero'` | Initial tags: `zero`, `bulk` (tag = all water), or `fraction` |
 | `wtr_init_frac` | `0.5` | Initial tag fraction when `wtr_init_tags = 'fraction'` |
+| `wtr_tag_isotopes` | `.true.` | `.true.`: every tag also for each isotope species (`HDO_COL`, `H218O_COL`). `.false.`: tags for H2O only; isotope species get only their bulk set (fewer tracers) |
 | `wtr_tag_moisten` | `.false.` | Test mode: tags get the full large-scale forcing, like the bulk set. With `wtr_init_tags = 'bulk'`, every tag must then equal the bulk set |
+| `wtr_lnd_init_dD` | `0.` | Initial δD of the water in the Noah-MP stores (‰) |
+| `wtr_lnd_init_d18O` | `0.` | Initial δ¹⁸O of the water in the Noah-MP stores (‰) |
 
 An invalid option stops the run with a message that starts with `water_tracers_config:`.
 
@@ -119,6 +129,22 @@ precipitation and surface flux with CAM names (`PRECC`, `PRECSC`, `PRECL`, `PREC
 `QFLX`), and per set the iCESM-style fields `PRECRC_<set>r`, `PRECSC_<set>s`, `PRECRL_<set>R`,
 `PRECSL_<set>S` and `QFLX_<set>`. Lowercase `r`/`s` means convective, uppercase `R`/`S` means
 large-scale. With tagging off, `output.nc` is unchanged.
+
+With Noah-MP (`lsm = 2`) there are also the land stores and land fluxes, for the model and for
+each set (`_<set>` added to the name):
+
+| Field | Meaning | Units |
+|---|---|---|
+| `LWCAN`, `LWSNOW`, `LWAQ` | water on the canopy, in the snow pack, in the aquifer | mm |
+| `LWSOIL` | water in each soil layer (liquid + ice), dimension `vert_dim_soil` | mm |
+| `LECAN`, `LETRAN`, `LRUNOFF` | canopy evaporation, transpiration, runoff (surface + baseflow). Model `LECAN` < 0 is dew on the leaves; for a set, dew is in `LDEW_<set>` and `LECAN_<set>` is evaporation only | kg m-2 s-1 |
+| `LEDIR` (model only) | ground evaporation, soil + snow (< 0: dew/frost) | kg m-2 s-1 |
+| `LESOIL_<set>`, `LESNOW_<set>`, `LDEW_<set>` | bare-soil evaporation, snow sublimation, dew and frost onto the land | kg m-2 s-1 |
+| `LPRCP_<set>` | precipitation reaching the land in this step (the previous step's precipitation) | kg m-2 s-1 |
+
+The δ of a store or flux is `1000 × (field_HDO / field_H2O − 1)`. For example, the δD of the
+transpiration is `1000 × (LETRAN_HDO / LETRAN_H2O − 1)`, and the share of the transpiration
+made of water from tag `COL` is `LETRAN_H2O_COL / LETRAN_H2O`.
 
 ## Tracer sets and names
 
@@ -148,6 +174,54 @@ The tracers are appended in memory after the tracers from the tracer file, as ge
 samfshalcnv) transport the vapour tracers, like other generic tracers; the tracer condensate is
 not transported, like the model condensate. The PBL scheme
 (satmedmfvdifq) mixes them too, and the surface evaporation enters their vapour (`qv_<set>`).
+
+---
+
+## Land (Noah-MP)
+
+Over land the tracers follow the water through Noah-MP's stores: canopy water, snow pack, each
+soil layer and the aquifer. Noah-MP itself is not changed: after it has run, one helper
+(`wtr_lnd_step` in `physics/tools/water_tracers_land.F90`) rebuilds the step from the model
+stores before and after and the fluxes Noah-MP returns, once per set:
+
+| Flux | Store | Fractionation |
+|---|---|---|
+| Precipitation | enters the canopy, then passes down | ratio of the previous step's tracer precipitation |
+| Throughfall, drip, melt, infiltration, drainage, recharge | store to store, top down | none (one net move per interface) |
+| Canopy evaporation | canopy | none (caught rain evaporates fully) |
+| Transpiration | soil layers, by Noah-MP's root uptake | none (roots take soil water as it is) |
+| Bare-soil evaporation | top soil layer | Craig-Gordon, kinetic exponent 0.67 |
+| Snow sublimation | snow pack | none (layer by layer) |
+| Dew and frost | from the lowest model layer | equilibrium α (liquid / ice) |
+| Runoff, baseflow | top soil (rain first) / aquifer | none |
+
+The surface flux each set gives the air over land then comes from these fluxes:
+
+| Set | Land flux |
+|---|---|
+| `H2O` bulk set | Noah-MP's `evap` (unchanged) |
+| Isotope bulk set | sum of its land fluxes (so with its own surface δ) |
+| Tag | all of the land evaporation (H2O: `evap`, unchanged; isotopes: at the composition of the isotope bulk set's flux) |
+
+Every set also keeps its own water in the land stores. For a tag this is the tagged water that
+fell as precipitation and soaked in, so `LETRAN_H2O_COL / LETRAN_H2O` is the share of the
+transpiration that is recycled `COL` water. In a 3D model with regional tags (`ATL`, `AMZ`, ...)
+the same gives, for example, the share of the Amazon's transpiration that is Atlantic water.
+
+Example: isotopes, with the soil water starting at δD = −50 ‰, δ¹⁸O = −7 ‰:
+
+```fortran
+&water_tracer_nml
+  tagging           = .true.
+  wtr_species       = 'H2O', 'HDO', 'H218O'
+  wtr_tag_names     = 'COL'
+  wtr_lnd_init_dD   = -50.
+  wtr_lnd_init_d18O = -7.
+/
+```
+
+Only cases that run Noah-MP use this (`gabls3_noahmp`, the `flux_*` cases). Cases with prescribed
+surface fluxes (SGP, LASSO) and ocean cases are unchanged.
 
 ---
 
@@ -198,6 +272,8 @@ Which helper a scheme calls depends on the move:
 | `wtr_col_ratio` | ratio for water the model creates (floors, cloud tops) |
 | `wtr_ratio_limit` | after convection: keeps a tracer's ratio within its pre-scheme column range |
 | `wtr_cnv_substep` | after convection, isotope sets: convective transport redone in steps of at most one layer |
+| `wtr_alpha_cg` | Craig-Gordon factor for evaporation from a surface water store (bare soil) |
+| `wtr_lnd_step` (`water_tracers_land`) | one step of a set in the Noah-MP land stores |
 
 The code is in
 [`physics/tools/water_tracers_config.F90`](https://github.com/Asiyaabs/ccpp-physics/blob/feature/water-tracers/physics/tools/water_tracers_config.F90),
@@ -219,10 +295,12 @@ and `physics/tools/water_isotopes.F90` (fractionation factors, ported from iCESM
 | Schemes | deep convection | ✅ |
 | Schemes | Thompson microphysics | ✅ |
 | Schemes | water photochemistry | ✅ |
-| Schemes | surface (ocean, sea ice, Noah-MP), one at a time | ⏳ |
+| Schemes | Noah-MP land: tracer land stores, land tag sources, land isotope values | 🔧 code done, not tested |
+| Schemes | surface (ocean, sea ice), one at a time | ⏳ |
 | Isotopes | Step 1: HDO and H₂¹⁸O sets, no fractionation (α = 1, δ = 0 everywhere) | ✅ |
 | Isotopes | Step 2a: equilibrium fractionation (liquid, ice); tested on `twpice`, SGP A and X, MOSAiC, NYS Mesonet cases | ✅ |
-| Isotopes | Kinetic effects, surface isotope values (Craig-Gordon), advected vapour δ | ⏳ |
+| Isotopes | Land surface values (Craig-Gordon soil evaporation, transpiration) | 🔧 code done, not tested |
+| Isotopes | Kinetic effects in clouds, ocean surface values (Craig-Gordon), advected vapour δ | ⏳ |
 
 Each scheme is accepted only when the `H2O` bulk set still equals the model water.
 
@@ -232,5 +310,12 @@ Each scheme is accepted only when the `H2O` bulk set still equals the model wate
 
 - Brady, E., et al. (2019). The connected isotopic water cycle in the Community Earth System
   Model version 1. *JAMES*, 11, 2547–2566.
+- Craig, H., and L. I. Gordon (1965). Deuterium and oxygen 18 variations in the ocean and the
+  marine atmosphere. *Stable Isotopes in Oceanographic Studies and Paleotemperatures*, 9–130.
+- Mathieu, R., and T. Bariac (1996). A numerical model for the simulation of stable isotope
+  profiles in drying soils. *J. Geophys. Res.*, 101, 12685–12696.
+- Wong, T. E., J. Nusbaumer, and D. C. Noone (2017). Evaluation of modeled land-atmosphere
+  exchanges with a comprehensive water isotope fractionation scheme in version 4 of the Community
+  Land Model. *JAMES*, 9, 978–1001.
 - Nusbaumer, J., et al. (2017). Evaluating hydrological processes in the Community
   Atmosphere Model Version 5 (CAM5) using stable isotope ratios of water. *JAMES*, 9, 949–977.

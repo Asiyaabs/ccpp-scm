@@ -112,7 +112,7 @@ subroutine output_init(scm_state, physics)
   CALL output_init_radtend(ncid, time_swrad_id, time_lwrad_id, hor_dim_id, vert_dim_id)
   CALL output_init_diag(ncid, time_inst_id, time_diag_id, time_rad_id, hor_dim_id, vert_dim_id, physics)
   !> - Define the water tracer variables (only with tagging on)
-  if (physics%Model%tagging) CALL wtr_output_init(ncid, time_inst_id, hor_dim_id, vert_dim_id, physics%Model)
+  if (physics%Model%tagging) CALL wtr_output_init(ncid, time_inst_id, hor_dim_id, vert_dim_id, vert_dim_soil_id, physics%Model)
   
   call NetCDF_def_var(ncid, 'init_year',   NF90_INT, "model initialization year",   "year",   year_id)
   call NetCDF_def_var(ncid, 'init_month',  NF90_INT, "model initialization month",  "month",  month_id)

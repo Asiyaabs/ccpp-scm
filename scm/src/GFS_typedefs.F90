@@ -358,6 +358,9 @@ module GFS_typedefs
     real (kind=kind_phys), pointer :: smcwtdxy(:)  => null()  !<
     real (kind=kind_phys), pointer :: deeprechxy(:)=> null()  !<
     real (kind=kind_phys), pointer :: rechxy  (:)  => null()  !<
+!--- water tracers in the land stores (Noah-MP; zero size if tagging is off)
+    real (kind=kind_phys), pointer :: wtr_lnd(:,:,:)    => null()  !< tracer in canopy, snow, soil layers, aquifer (mm)
+    real (kind=kind_phys), pointer :: wtr_prcp_prv(:,:) => null()  !< tracer precipitation of the last time step (m)
     real (kind=kind_phys), pointer :: albdirvis_lnd (:) => null()  !<
     real (kind=kind_phys), pointer :: albdirnir_lnd (:) => null()  !<
     real (kind=kind_phys), pointer :: albdifvis_lnd (:) => null()  !<
@@ -1519,6 +1522,8 @@ module GFS_typedefs
     integer, pointer     :: wtr_species(:)   => null() !< species of each set (1 H2O, 2 HDO, 3 H218O)
     integer, pointer     :: wtr_kind(:)      => null() !< kind of each set (1 bulk, 2 tag)
     integer, pointer     :: wtr_bulk(:)      => null() !< bulk set of each set (0: the model water itself)
+    integer              :: wtr_nlnd              !< number of land stores of the tracers (canopy, snow, soil layers, aquifer)
+    integer              :: wtr_nlflx             !< number of land fluxes of the tracers (water_tracers_land)
 
     integer, pointer :: dtidx(:,:) => null()                                !< index in outermost dimension of dtend
     integer :: ndtend                                                       !< size of outermost dimension of dtend
@@ -2860,6 +2865,12 @@ module GFS_typedefs
     allocate (Sfcprop%semisbase(IM))
     Sfcprop%semisbase = clear_val
 
+!--- water tracers in the land stores and their precipitation of the last step (filled by the host)
+    allocate (Sfcprop%wtr_lnd      (IM, Model%wtr_nlnd, Model%wtr_nset))
+    allocate (Sfcprop%wtr_prcp_prv (IM, Model%wtr_nset))
+    Sfcprop%wtr_lnd      = clear_val
+    Sfcprop%wtr_prcp_prv = clear_val
+
     if (Model%lsm == Model%lsm_ruc) then
        ! For land surface models with different numbers of levels than the four NOAH levels
        allocate (Sfcprop%wetness         (IM))
@@ -3458,6 +3469,7 @@ module GFS_typedefs
     use physcons,         only: con_rerth, con_pi, con_p0, rhowater
     use water_tracers_config, only: wtr_config_type, wtr_read_nml, wtr_nset, wtr_nphase, &
                                     wtr_set_info, wtr_index_table
+    use water_tracers_land,   only: wtr_lnd_nflx
     use mersenne_twister, only: random_setseed, random_number
     use GFS_ccpp_suite_sim_pre, only: load_ccpp_suite_sim
 !
@@ -5677,6 +5689,8 @@ module GFS_typedefs
     allocate (Model%wtr_idx(Model%wtr_nset, Model%wtr_nphase))
     allocate (Model%wtr_model_idx(Model%wtr_nphase))
     allocate (Model%wtr_species(Model%wtr_nset), Model%wtr_kind(Model%wtr_nset), Model%wtr_bulk(Model%wtr_nset))
+    Model%wtr_nlnd  = Model%lsoil_lsm + 3
+    Model%wtr_nlflx = wtr_lnd_nflx
     allocate (wtr_set_names(Model%wtr_nset))
     Model%wtr_model_idx = (/ Model%ntqv, Model%ntcw, Model%ntiw, Model%ntrw, Model%ntsw, Model%ntgl /)
     where (Model%wtr_model_idx < 0) Model%wtr_model_idx = 0
