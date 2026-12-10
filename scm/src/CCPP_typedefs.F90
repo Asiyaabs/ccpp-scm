@@ -238,6 +238,8 @@ module CCPP_typedefs
     real (kind=kind_phys), pointer      :: wtr_qflx(:,:)      => null()  !< surface upward water flux of water tracers (kg m-2 s-1)
     real (kind=kind_phys), pointer      :: wtr_evap_lnd(:,:)  => null()  !< surface upward water flux of water tracers over land (kg kg-1 m s-1)
     real (kind=kind_phys), pointer      :: wtr_frac_lnd(:)    => null()  !< weight of the land flux in the composite evap
+    real (kind=kind_phys), pointer      :: wtr_evap_wat(:,:)  => null()  !< surface upward water flux of water tracers over open water and sea ice (kg kg-1 m s-1)
+    real (kind=kind_phys), pointer      :: wtr_frac_wat(:)    => null()  !< weight of the open-water and sea-ice flux in the composite evap
     real (kind=kind_phys), pointer      :: wtr_lnd_flx(:,:,:) => null()  !< land water fluxes of water tracers (mm s-1)
     real (kind=kind_phys), pointer      :: rainmcadj(:)       => null()  !<
     real (kind=kind_phys), pointer      :: rainp(:,:)         => null()  !<
@@ -597,6 +599,8 @@ contains
     allocate (Interstitial%wtr_qflx        (ixs:ixe,Model%wtr_nset))
     allocate (Interstitial%wtr_evap_lnd    (ixs:ixe,Model%wtr_nset))
     allocate (Interstitial%wtr_frac_lnd    (ixs:ixe))
+    allocate (Interstitial%wtr_evap_wat    (ixs:ixe,Model%wtr_nset))
+    allocate (Interstitial%wtr_frac_wat    (ixs:ixe))
     allocate (Interstitial%wtr_lnd_flx     (ixs:ixe,Model%wtr_nlflx,Model%wtr_nset))
     allocate (Interstitial%rainmcadj       (ixs:ixe))
     allocate (Interstitial%rainp           (ixs:ixe,Model%levs))
@@ -966,6 +970,8 @@ contains
     deallocate (Interstitial%wtr_qflx)
     deallocate (Interstitial%wtr_evap_lnd)
     deallocate (Interstitial%wtr_frac_lnd)
+    deallocate (Interstitial%wtr_evap_wat)
+    deallocate (Interstitial%wtr_frac_wat)
     deallocate (Interstitial%wtr_lnd_flx)
     deallocate (Interstitial%rainmcadj)
     deallocate (Interstitial%rainp)
@@ -1540,6 +1546,8 @@ contains
     Interstitial%wtr_qflx        = clear_val
     Interstitial%wtr_evap_lnd    = clear_val
     Interstitial%wtr_frac_lnd    = clear_val
+    Interstitial%wtr_evap_wat    = clear_val
+    Interstitial%wtr_frac_wat    = clear_val
     Interstitial%wtr_lnd_flx     = clear_val
     Interstitial%rainmcadj       = clear_val
     Interstitial%rainp           = clear_val

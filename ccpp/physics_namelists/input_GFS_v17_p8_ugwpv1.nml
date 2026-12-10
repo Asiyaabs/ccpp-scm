@@ -184,4 +184,6 @@
   wtr_tag_moisten = .false.
   wtr_lnd_init_dD   = -50.	
   wtr_lnd_init_d18O = -7.
+  wtr_ocn_dD     = 0.
+  wtr_ocn_d18O   = 0.
 /

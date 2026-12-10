@@ -25,14 +25,19 @@ following the iCESM / iCAM approach.
 > convection, Thompson microphysics, water photochemistry); the `H2O` bulk set equals the model
 > water in all tested cases, including two very cold, drying NYS Mesonet cases (Fredonia, Burt,
 > 2023-03-14) that needed two fixes on 2026-11-24/25 (see the change log). Isotopes (HDO,
-> H₂¹⁸O) have equilibrium fractionation; all their sources still enter at δ = 0, so absolute δ
-> values are not realistic yet. The surface schemes (ocean, sea ice, Noah-MP) are next. See [Roadmap](#roadmap).
+> H₂¹⁸O) have equilibrium fractionation. Initial and advected vapour still enter at δ = 0, so
+> absolute δ values are not realistic yet. See [Roadmap](#roadmap).
 >
-> **Noah-MP land (code of 2026-12-04, not built or tested yet):** the tracers now also live in the
+> **Noah-MP land (2026-12-04, tested on `gabls3_noahmp` and `flux_clar_2022081500`):** the tracers now also live in the
 > Noah-MP water stores (canopy, snow, soil layers, aquifer). Over land the surface flux of each set
 > comes from these stores: isotopes with their own surface values (Craig-Gordon for bare-soil
 > evaporation, no fractionation for transpiration), and isotope tags take the land flux of their
 > bulk set. See [Land (Noah-MP)](#land-noah-mp).
+>
+> **Ocean and sea ice (2026-12-08; tested 2026-12-09 on `twpice`, `MOSAiC-AMPS`, `flux_clar_2022081500`, SGP A):** over open water,
+> isotope sets evaporate with Craig-Gordon (skin temperature and humidity from NSST,
+> wind-dependent kinetic effect); over sea ice they sublimate without fractionation. See
+> [Ocean and sea ice](#ocean-and-sea-ice).
 
 ---
 
@@ -44,6 +49,7 @@ following the iCESM / iCAM approach.
 - [Output](#output)
 - [Tracer sets and names](#tracer-sets-and-names)
 - [Land (Noah-MP)](#land-noah-mp)
+- [Ocean and sea ice](#ocean-and-sea-ice)
 - [For developers: using the tracers in a scheme](#for-developers-using-the-tracers-in-a-scheme)
 - [Roadmap](#roadmap)
 - [References](#references)
@@ -117,6 +123,8 @@ tracers are off.
 | `wtr_tag_moisten` | `.false.` | Test mode: tags get the full large-scale forcing, like the bulk set. With `wtr_init_tags = 'bulk'`, every tag must then equal the bulk set |
 | `wtr_lnd_init_dD` | `0.` | Initial δD of the water in the Noah-MP stores (‰) |
 | `wtr_lnd_init_d18O` | `0.` | Initial δ¹⁸O of the water in the Noah-MP stores (‰) |
+| `wtr_ocn_dD` | `0.` | δD of the ocean surface water (‰), also used for sea ice |
+| `wtr_ocn_d18O` | `0.` | δ¹⁸O of the ocean surface water (‰), also used for sea ice |
 
 An invalid option stops the run with a message that starts with `water_tracers_config:`.
 
@@ -166,8 +174,9 @@ Each tracer is named `<phase>_<species>[_<tag>]`:
 
 Isotopes are carried as the isotope ratio relative to VSMOW times the water (R/R_VSMOW), so an
 isotope tracer has the size of the water it belongs to and
-δ = 1000 × (`qv_HDO` / `qv_H2O` − 1) ‰. An isotope set always has its bulk set; its sources
-(initial water, forcing, surface evaporation, photochemistry) enter at δ = 0 for now.
+δ = 1000 × (`qv_HDO` / `qv_H2O` − 1) ‰. An isotope set always has its bulk set. Surface
+evaporation has its own isotope values over land, open water and sea ice; the other sources
+(initial water, forcing, photochemistry) enter at δ = 0 for now.
 
 The tracers are appended in memory after the tracers from the tracer file, as generic tracers
 (type 0); the tracer file itself is not changed. The convection schemes (samfdeepcnv,
@@ -225,6 +234,38 @@ surface fluxes (SGP, LASSO) and ocean cases are unchanged.
 
 ---
 
+## Ocean and sea ice
+
+The ocean is not a store in the model: the sea-surface temperature is prescribed and NSST adds
+the skin layer. The ocean's isotope ratio is a namelist value (`wtr_ocn_dD`, `wtr_ocn_d18O`,
+default 0 ‰ = VSMOW). After the surface schemes, `GFS_surface_composites_post` computes each
+isotope set's flux from the open-water and sea-ice parts of the surface evaporation, in the same
+proportions as the model's composite `evap`:
+
+| Part | Rule |
+|---|---|
+| Open-water evaporation | Craig-Gordon: R_E = (1 − k) (R_ocean/α_l(T_s) − h R_v) / (1 − h), with T_s the NSST skin temperature, h = q₁/q_sat(T_s) as in NSST's own flux, R_v the lowest-layer vapour ratio of the species' bulk set, and 1 − k the wind-dependent kinetic factor of Merlivat & Jouzel (1979) (`wiso_kmol`) |
+| Sea-ice sublimation | no fractionation, at the ocean ratio |
+| Dew and frost on water or ice | each set at its own lowest-layer ratio × α (liquid or ice by the air temperature) |
+| Tags | upward parts at the isotope flux of the bulk set (a tag gets all surface evaporation) |
+
+H2O sets (bulk and tags) are unchanged: they still get the model's `evap`. Cases with prescribed
+surface fluxes (SGP, LASSO, `_ps` suite) do not run `GFS_surface_composites_post`, so there
+isotopes still evaporate at δ = 0.
+
+Example: isotopes with a typical ocean surface value:
+
+```fortran
+&water_tracer_nml
+  tagging      = .true.
+  wtr_species  = 'H2O', 'HDO', 'H218O'
+  wtr_ocn_dD   = 0.
+  wtr_ocn_d18O = 0.
+/
+```
+
+---
+
 ## For developers: using the tracers in a scheme
 
 The host builds index tables at start-up. A scheme requests them through its `.meta` file by
@@ -272,7 +313,7 @@ Which helper a scheme calls depends on the move:
 | `wtr_col_ratio` | ratio for water the model creates (floors, cloud tops) |
 | `wtr_ratio_limit` | after convection: keeps a tracer's ratio within its pre-scheme column range |
 | `wtr_cnv_substep` | after convection, isotope sets: convective transport redone in steps of at most one layer |
-| `wtr_alpha_cg` | Craig-Gordon factor for evaporation from a surface water store (bare soil) |
+| `wtr_alpha_cg` | Craig-Gordon factor for evaporation from a surface water store (bare soil; open water with the optional kinetic factor `akin`) |
 | `wtr_lnd_step` (`water_tracers_land`) | one step of a set in the Noah-MP land stores |
 
 The code is in
@@ -295,12 +336,13 @@ and `physics/tools/water_isotopes.F90` (fractionation factors, ported from iCESM
 | Schemes | deep convection | ✅ |
 | Schemes | Thompson microphysics | ✅ |
 | Schemes | water photochemistry | ✅ |
-| Schemes | Noah-MP land: tracer land stores, land tag sources, land isotope values | 🔧 code done, not tested |
-| Schemes | surface (ocean, sea ice), one at a time | ⏳ |
+| Schemes | Noah-MP land: tracer land stores, land isotope values | ✅ |
+| Schemes | ocean (Craig-Gordon) and sea ice: isotope surface fluxes | ✅ done (2026-12-09) |
 | Isotopes | Step 1: HDO and H₂¹⁸O sets, no fractionation (α = 1, δ = 0 everywhere) | ✅ |
 | Isotopes | Step 2a: equilibrium fractionation (liquid, ice); tested on `twpice`, SGP A and X, MOSAiC, NYS Mesonet cases | ✅ |
-| Isotopes | Land surface values (Craig-Gordon soil evaporation, transpiration) | 🔧 code done, not tested |
-| Isotopes | Kinetic effects in clouds, ocean surface values (Craig-Gordon), advected vapour δ | ⏳ |
+| Isotopes | Land surface values (Craig-Gordon soil evaporation, transpiration) | ✅ |
+| Isotopes | Ocean surface values (Craig-Gordon), sea ice | ✅ done (2026-12-09) |
+| Isotopes | Kinetic effects in clouds (step 2b) | ⏳ |
 
 Each scheme is accepted only when the `H2O` bulk set still equals the model water.
 
@@ -312,6 +354,8 @@ Each scheme is accepted only when the `H2O` bulk set still equals the model wate
   Model version 1. *JAMES*, 11, 2547–2566.
 - Craig, H., and L. I. Gordon (1965). Deuterium and oxygen 18 variations in the ocean and the
   marine atmosphere. *Stable Isotopes in Oceanographic Studies and Paleotemperatures*, 9–130.
+- Merlivat, L., and J. Jouzel (1979). Global climatic interpretation of the deuterium-oxygen 18
+  relationship for precipitation. *J. Geophys. Res.*, 84, 5029–5033.
 - Mathieu, R., and T. Bariac (1996). A numerical model for the simulation of stable isotope
   profiles in drying soils. *J. Geophys. Res.*, 101, 12685–12696.
 - Wong, T. E., J. Nusbaumer, and D. C. Noone (2017). Evaluation of modeled land-atmosphere

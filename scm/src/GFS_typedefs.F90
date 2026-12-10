@@ -1522,6 +1522,7 @@ module GFS_typedefs
     integer, pointer     :: wtr_species(:)   => null() !< species of each set (1 H2O, 2 HDO, 3 H218O)
     integer, pointer     :: wtr_kind(:)      => null() !< kind of each set (1 bulk, 2 tag)
     integer, pointer     :: wtr_bulk(:)      => null() !< bulk set of each set (0: the model water itself)
+    real(kind=kind_phys), pointer :: wtr_ocn_r(:) => null() !< isotope ratio / VSMOW of the ocean water per set (1 for H2O)
     integer              :: wtr_nlnd              !< number of land stores of the tracers (canopy, snow, soil layers, aquifer)
     integer              :: wtr_nlflx             !< number of land fluxes of the tracers (water_tracers_land)
 
@@ -5689,6 +5690,7 @@ module GFS_typedefs
     allocate (Model%wtr_idx(Model%wtr_nset, Model%wtr_nphase))
     allocate (Model%wtr_model_idx(Model%wtr_nphase))
     allocate (Model%wtr_species(Model%wtr_nset), Model%wtr_kind(Model%wtr_nset), Model%wtr_bulk(Model%wtr_nset))
+    allocate (Model%wtr_ocn_r(Model%wtr_nset))
     Model%wtr_nlnd  = Model%lsoil_lsm + 3
     Model%wtr_nlflx = wtr_lnd_nflx
     allocate (wtr_set_names(Model%wtr_nset))
@@ -5696,6 +5698,7 @@ module GFS_typedefs
     where (Model%wtr_model_idx < 0) Model%wtr_model_idx = 0
     if (Model%tagging) then
       call wtr_set_info(wtr_cfg, wtr_set_names, Model%wtr_species, Model%wtr_kind, Model%wtr_bulk)
+      Model%wtr_ocn_r = 1.0_kind_phys + 1.0e-3_kind_phys*wtr_cfg%ocn_delta(Model%wtr_species)
       call wtr_index_table(wtr_cfg, Model%tracer_names, Model%wtr_idx, wtr_errmsg, wtr_errflg)
       if (wtr_errflg /= 0) then
         write(6,*) trim(wtr_errmsg)

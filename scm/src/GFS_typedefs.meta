@@ -7165,6 +7165,13 @@
   units = index
   dimensions = (number_of_water_tracer_sets)
   type = integer
+[wtr_ocn_r]
+  standard_name = isotope_ratio_of_ocean_water_for_water_tracer_sets
+  long_name = isotope ratio relative to VSMOW of the ocean surface water for each water tracer set (1 for H2O)
+  units = 1
+  dimensions = (number_of_water_tracer_sets)
+  type = real
+  kind = kind_phys
 [wtr_nlnd]
   standard_name = number_of_water_tracer_land_stores
   long_name = number of land water stores of the water tracers (canopy, snow, soil layers, aquifer)
