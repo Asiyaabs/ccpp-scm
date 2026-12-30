@@ -7,7 +7,7 @@ isotopes later) in CCPP-SCM v8.0.0 with the `SCM_GFS_v17_p8_ugwpv1` suite.
 |---|---|
 | **SCM repository** | [Asiyaabs/ccpp-scm](https://github.com/Asiyaabs/ccpp-scm), branch `feature/water-tracers` |
 | **Physics repository** | [Asiyaabs/ccpp-physics](https://github.com/Asiyaabs/ccpp-physics), branch `feature/water-tracers` (submodule `ccpp/physics`) |
-| **Base** | CCPP-SCM v8.0.0 (`70dd01b`), CCPP-Physics v8.0.0 (`2a66945`); since 2026-11-30 merged with NCAR `main` (SCM `23afadd4`, Physics `b332cc84`), §7 |
+| **Base** | CCPP-SCM v8.0.0 (`70dd01b`), CCPP-Physics v8.0.0 (`2a66945`); merged with NCAR `main` on 2026-11-30 (SCM `23afadd4`, Physics `b332cc84`) and on 2026-12-10 (SCM `0d9d3b2d`, Physics `6902bc7a`), §7 |
 | **Overview / user guide** | [`README_water_tracers.md`](README_water_tracers.md) |
 
 ---
@@ -36,7 +36,8 @@ by the same processes as the model water, so it can follow:
   evaporated from the surface inside the column.
 - **Isotope sets (`HDO`, `H218O`)**: heavy-isotope water, carried like the water and
   fractionated at phase changes through the `alpha` hooks (Phase 4; equilibrium fractionation
-  since step 2a, kinetic effects and surface isotope values still to come).
+  since step 2a, surface isotope values over land, ocean and sea ice since steps 12 and 13, kinetic
+  effects in clouds still to come).
 
 The physics never reads the tracers back, so **the model answer does not change** when
 tracers are switched on.
@@ -58,13 +59,14 @@ tracers are switched on.
 | 2 – step 10 | Thompson microphysics (`mp_thompson`); ratio limiter in SAMF convection | ✅ done, tested |
 | 2 – step 11 | Water photochemistry (`GFS_photochemistry`, `h2o_phys`); `wtr_transfer` uncapped; `wtr_ratio_limit` helper | ✅ done, tested |
 | 2 – step 12 | Noah-MP land: tracers in the land stores (canopy, snow, soil layers, aquifer), land isotope values (Craig-Gordon soil evaporation, transpiration and canopy evaporation without fractionation), §7 | ✅ done, tested (2026-12-04) |
-| 2 – step 13 | Ocean and sea ice: isotope surface flux over open water (Craig-Gordon with the NSST skin values, wind-dependent kinetic factor) and sea ice (no fractionation), §7 | 🔧 code written (2026-12-08), not built or tested |
+| 2 – step 13 | Ocean and sea ice: isotope surface flux over open water (Craig-Gordon with the NSST skin values, wind-dependent kinetic factor) and sea ice (no fractionation), §7 | ✅ done, tested (2026-12-09) |
 | 3 | Documentation | ⏳ |
 | 4 – step 1 | Isotope sets (HDO, H218O) allowed, no fractionation (α = 1): every isotope set must equal the H2O set with the same tag | ✅ done, tested |
 | 4 – step 2a | Equilibrium fractionation: `wtr_alpha` filled (liquid, ice), `wtr_transfer` closed-equilibrium step, isotope losses at their own ratio (forcing, dew); sub-stepped convective transport of isotope vapour; isotope tags against their H2O twin tag and cloud-top ratio limit (2026-11-20); dry-column fixes (2026-11-23) | ✅ done, tested |
 | 4 | Isotopes: land surface values: with step 12 | ✅ done, tested |
 | 4 | Isotopes: ocean surface values (Craig-Gordon), sea ice: with step 13 | ✅ tested 2026-12-09 |
-| 4 – step 2b | Isotopes: kinetic effects in clouds | ⏳ |
+| 4 – step 2b | Isotopes: kinetic effect for ice growing from vapour (Thompson deposition, frost) and liquid/ice split of convective updraft condensate, §7 | ✅ done, tested (2026-12-10) |
+| 4 – steps 2c, 2d | Isotopes: rain–vapour exchange (2c) and kinetic effect of rain evaporation (2d), Thompson and SAMF, §7 | ✅ done, tested (2026-12-10) |
 
 ---
 
@@ -118,7 +120,7 @@ with `-s SCM_GFS_v17_p8_ugwpv1` as well: `run_scm.py` switches to `SCM_GFS_v17_p
 | Variable | Type | Default | Allowed values |
 |---|---|---|---|
 | `tagging` | logical | `.false.` | |
-| `wtr_species` | string list | `'H2O'` | `H2O`, `HDO`, `H218O`, no duplicates (isotopes: equilibrium fractionation since step 2a; all sources at δ = 0 for now) |
+| `wtr_species` | string list | `'H2O'` | `H2O`, `HDO`, `H218O`, no duplicates (isotopes: equilibrium fractionation since step 2a; surface evaporation with its own δ since steps 12 and 13, other sources at δ = 0) |
 | `wtr_tag_names` | string list | `'COL'` | any names, no duplicates, up to 10 |
 | `wtr_tag_source` | string list | `'surface'` | `surface` only for now |
 | `wtr_bulk_check` | logical | `.true.` | for H2O only; isotopes always get a bulk set |
@@ -195,7 +197,7 @@ all of these arrays have size zero.
 | `physics/tools/water_tracers_config.F90` | **New (step 4).** Module `water_tracers_config`: reads `&water_tracer_nml` (`wtr_read_nml`), checks it, and builds sets, names and index tables (`wtr_nset`, `wtr_set_info`, `wtr_tracer_names`, `wtr_index_table`). This is a plain Fortran module, not a CCPP scheme. Step 6 adds the option `wtr_tag_moisten`. |
 | `physics/tools/water_tracers_utils.F90` | **New (step 5).** Module `water_tracers_utils`, the helper used inside the schemes: `wtr_transfer(src_q, src_trc, dq, dst_trc, alpha)` moves `alpha × (src_trc / src_q) × dq` from a source tracer to a destination tracer (or out of the atmosphere when `dst_trc` is absent). Not capped (step 11): where the model takes more than a store holds and drives it negative (e.g. a deep-convection cloud top where the saturation value is < 0), the tracer follows at the same ratio, so a bulk set stays equal to the model; tags are reset to ≥ 0 by the host clip. To be revisited for isotopes (α ≠ 1). It is `elemental`. `wtr_alpha(species, process, temp)` is the fractionation hook (1 for H2O and tags; isotope values since step 2a, §7). Process ids `wtr_proc_*`. |
 | `physics/tools/water_tracers_config.F90` (isotopes, step 1) | `HDO` and `H218O` are accepted in `wtr_species` (was "not implemented yet"). Isotopes are carried as R/R_VSMOW times the water (`Rstd` = 1, as in iCESM), so δ = 1000 (q_iso / q_H2O − 1) ‰. Nothing else changes: every scheme and host rule treats a set by its kind (bulk or tag), so an isotope bulk set gets the same sources as the H2O bulk set (initial water, forcing, surface evaporation, photochemistry source), i.e. at δ = 0, and the only species-dependent call, `wtr_alpha`, still returns 1. Isotope tags have the isotope bulk set as their bulk set (clip). |
-| `physics/PBL/SATMEDMF/satmedmfvdifq.F` / `.meta` | **Step 7a.** New arguments `tagging, wtr_nset, wtr_nphase, wtr_kind, wtr_qflx`. One block after the surface boundary condition of `qv` (`f2(i,1) = q1(i,1,1) + dtdz1*evap`) gives the vapour tracer of each set its surface flux: bulk sets get `evap`; tags get `evap` when it is upward, and lose vapour at their lowest-layer ratio when it is downward (dew/frost: `wtr_transfer`, `wtr_proc_cond_liq` or `wtr_proc_dep_ice` below 273.15 K; fix commit after step 9). Fills `wtr_qflx = rho_a × flux`. `.meta`: the 5 arguments, `water_tracers_config.F90` dependency. **Step 7b.** New argument `wtr_species`, `water_tracers_utils.F90` dependency. (1) After `mfpbltq` / `mfscuq`: the model parcel entrains total water `qv + ql` and splits it into vapour and cloud water at each level; the tracer parcel of each set entrains its own `qv + ql` the same way, is scaled by the model's total-water change in the split, and its cloud water is condensed from it with `wtr_transfer` (`wtr_proc_cond_liq`, α hook). This replaces the passive entrainment of the `qv` and `ql` tracers in `qcko` / `qcdo`. (2) After the solver, where negative cloud water or rain borrows vapour in the same layer, the net vapour given to cloud water and to rain by the two borrowings is moved in one block after both, from each vapour tracer to its cloud-water / rain tracer (one `wtr_transfer` per destination, no fractionation: a numerical fix). |
+| `physics/PBL/SATMEDMF/satmedmfvdifq.F` / `.meta` | **Step 7a.** New arguments `tagging, wtr_nset, wtr_nphase, wtr_kind, wtr_qflx`. One block after the surface boundary condition of `qv` (`f2(i,1) = q1(i,1,1) + dtdz1*evap`) gives the vapour tracer of each set its surface flux: bulk sets get `evap`; tags get `evap` when it is upward, and lose vapour at their lowest-layer ratio when it is downward (dew/frost: `wtr_transfer`, `wtr_proc_cond_liq` or `wtr_proc_dep_ice` below 273.15 K; fix commit after step 9). Fills `wtr_qflx = rho_a × flux`. `.meta`: the 5 arguments, `water_tracers_config.F90` dependency. **Step 7b.** New argument `wtr_species`, `water_tracers_utils.F90` dependency. (1) After `mfpbltq` / `mfscuq`: the model parcel entrains total water `qv + ql` and splits it into vapour and cloud water at each level; the tracer parcel of each set entrains its own `qv + ql` the same way, is scaled by the model's total-water change in the split, and its cloud water is condensed from it with `wtr_transfer` (`wtr_proc_cond_liq`, α hook). This replaces the passive entrainment of the `qv` and `ql` tracers in `qcko` / `qcdo`. (2) After the solver, where negative cloud water or rain borrows vapour in the same layer, the net vapour given to cloud water and to rain by the two borrowings is moved in one block after both, from each vapour tracer to its cloud-water / rain tracer (one `wtr_transfer` per destination, no fractionation: a numerical fix). **Changed 2026-12-16 (§7):** the two borrowings are repeated on each set's own water instead (the old move left isotope cloud water where the model had none). |
 | `physics/tools/water_tracers_utils.F90` (step 10) | Three more helpers. `wtr_exchange`: two-way move between two stores with the α of each direction (one fractionating process, e.g. condensation/evaporation). `wtr_net`: one net, non-fractionating change of n stores after a list of model steps (losers give tracer at their own ratio into a pool, gainers get the pool ratio; water the model creates gets a given ratio). `wtr_sediment`: one net sedimentation of a species in a column (all sub-steps together), rebuilding the flux out of each level from the model mass budget, top down. |
 | `physics/MP/Thompson/module_mp_thompson.F90` | **Step 10.** `mp_gt_driver`: new arguments `wtr_nset, wtr_species, wtr_q, wtr_ppt`; copies each column's tracers in and out of the column routine; tracer surface precipitation of the last inner step (like `RAINNCV`); vapour created by the negative-`qv` reset (1e-7) gets the column vapour ratio of each set. `mp_thompson` (column): (1) after the process rates, vapour ↔ ice, snow, graupel are one `wtr_exchange` each (`wtr_proc_dep_ice` / `wtr_proc_subl_ice`), and every other process (autoconversion, accretion, riming, collection, melting, freezing, clipping on entry) is one `wtr_net` per level; (2) cloud condensation/evaporation `prw_vcd`: one `wtr_exchange` (`cond_liq` / `evap_liq`); (3) rain evaporation `prv_rev`: one `wtr_transfer` (`evap_liq`); (4) sedimentation of cloud, ice, rain, snow, graupel: one `wtr_sediment` each, giving the tracer surface precipitation; (5) instant melting/freezing and the final floors/clips: one `wtr_net` per level. An internal routine `wtr_state` gives the model water at each stage. |
 | `physics/CONV/SAMF/samfshalcnv.f`, `samfdeepcnv.f` (with step 10) | **Ratio limiter.** The SAMF transport is explicit and its mass flux can move several layers' mass per step (on `twpice` 3–5 layers per 600 s step below 250 hPa). The model vapour stays stable because it is held at saturation, but tracer compositions are not: small bulk − model differences grew 3–4 times per deep-convection call (found with temporary per-scheme checks). After each scheme, each vapour tracer's ratio to the model vapour is now kept within the range it had in the column (levels 1..ktcon) before the scheme. Done by one helper call per column and set, `wtr_ratio_limit` in `water_tracers_utils.F90` (moved there from inline code in both schemes after step 10). Mixing and rain evaporation cannot leave that range, so only the unstable overshoot is cut. Exact for the bulk set (ratio 1); tags stay bounded; tag mass is not exactly conserved where the limiter acts. |
@@ -214,7 +216,20 @@ all of these arrays have size zero.
 | `physics/tools/water_tracers_config.F90` (step 13) | Namelist `wtr_ocn_dD`, `wtr_ocn_d18O` (config field `ocn_delta`). |
 | `physics/tools/water_tracers_utils.F90` (step 13) | `wtr_alpha_cg`: new optional `akin`, the kinetic factor 1 − k itself (used instead of (D_i/D)^n). Land calls do not pass it and compute as before. |
 | `physics/Interstitials/UFS_SCM_NEPTUNE/GFS_surface_composites_post.F90` / `.meta` (step 13) | New arguments `wtr_nset, wtr_idx, wtr_species, wtr_kind, wtr_bulk, wtr_tag_frac, wtr_ocn_r, qgrs, wtr_frac_wat, wtr_evap_wat`; dependencies `water_tracers_config/utils`, `water_isotopes`. Keeps `cice` before the compositing (`wcice`); after it, with the open-water and sea-ice weights of the composite `evap`, fills `wtr_frac_wat` (their sum) and `wtr_evap_wat` per isotope set (flux per unit of that part, §7 step 13). The model compositing is unchanged. |
+| `physics/tools/water_tracers_utils.F90` (step 2b) | `wtr_alpha(dep_ice)`: α_i × kinetic factor below 253.15 K (`wiso_akci`, Jouzel & Merlivat 1984, as iCESM). New `wtr_alpha_mixed(species, temp, t_ice, t_liq)`: α of condensate that is partly ice, `(1 − f_ice) α(cond_liq) + f_ice α(dep_ice)`, f_ice linear from 0 at `t_liq` to 1 at `t_ice`; exactly α(cond_liq) above `t_liq`, exactly 1 for H2O. |
+| `physics/CONV/SAMF/samfdeepcnv.f`, `samfshalcnv.f` (step 2b) | Updraft condensate and cloud-top water: `wtr_alpha_mixed(…, to, tf, tcr)` in place of the liquid α, i.e. the scheme's own liquid/ice split of its detrained cloud water (263.16 K to 233.16 K). No new arguments, no `.meta` change. |
+| `physics/tools/water_tracers_utils.F90` (steps 2c, 2d) | New `wtr_alpha_evap(species, temp, rh)` (rain evaporation into unsaturated air, iCESM `wiso_akel`), `wtr_rain_fequil` (fraction of the rain that equilibrates, Lee & Fung adjustment time via `wiso_equil_time`), `wtr_rain_exchange` (rain tracer relaxes by that fraction toward equilibrium with the vapour, no water moved), `wtr_drop_radius` (Marshall-Palmer). |
+| `physics/tools/water_isotopes.F90` (step 2c) | `wiso_equil_time`: optional exposure time `texp` (rain held in a layer for a step) in place of the fall time through the layer. |
+| `physics/MP/Thompson/module_mp_thompson.F90` (steps 2c, 2d) | Rain evaporation: `wtr_alpha_evap` with rh = qv/qvs. After the rain-evaporation loop, one `wtr_rain_exchange` per level with rain and set (not the H2O bulk set), exposure the time step, drop radius from rain mass and number. The column routine gets `wtr_kind` (argument `wkind`). |
+| `physics/CONV/SAMF/samfdeepcnv.f`, `samfshalcnv.f` (steps 2c, 2d) | Rain evaporation below cloud and in the deep downdraft: `wtr_alpha_evap`. Below cloud, wherever the rain could evaporate into the layer (`flg`, k < ktcon): one `wtr_rain_exchange` per set (not the H2O bulk set), fall time through the layer, radius from the rain rate; the vapour change also goes into `wiev`, so the isotope sub-stepping keeps it. No new arguments, no `.meta` change. |
+| `physics/CONV/SAMF/samfdeepcnv.f`, `samfshalcnv.f` (tests C/D fix, 2026-12-10) | After the isotope sub-stepping, isotope bulk sets also get `wtr_ratio_limit` (ratio to the model vapour kept within the column range before the scheme), as isotope tags against their H2O tag. |
+| `physics/CONV/SAMF/samfdeepcnv.f`, `samfshalcnv.f`, `physics/tools/water_tracers_utils.F90` (fraction-test fixes, 2026-12-10) | Isotope sub-stepping: the twin is the H2O set of the same kind for bulk sets and tags (`wtr_h2o_twin`). `wtr_ratio_limit`: new optional `qsel`, levels selected by the model water > `wtr_qmin_ratio` (1e-7); the column ratio `wrc` uses the same levels for every isotope set. Rain–vapour exchange below cloud: the vapour the rain meets is the level's isotope ratio before the scheme × the model vapour now (it used the scheme's explicit isotope values, which the sub-stepping replaces). Where the twin has no sub-stepped ratio: the isotope keeps its ratio to the twin before the scheme (column ratio where the level has no water). §7. |
+| `physics/Interstitials/UFS_SCM_NEPTUNE/GFS_surface_composites_post.F90` / `.meta` (land snow fix, 2026-12-11) | New argument `wtr_lnd`. On a fractional grid the model's land snow of the next step is the composited `weasd` (`landfrac × weasd_lnd` + snow on ice; `GFS_surface_composites_pre` copies it back as `weasd_lnd`), so it changes outside Noah-MP. The tracer snow pack (store 2) follows at its own ratio; snow put into an empty land store gets ratio 1 (bulk sets) or 0 (tags). §7. |
+| `scm/src/scm_water_tracers.F90` (tests C/D fix, 2026-12-10) | `wtr_host_forcing` test mode: tags get the forcing of their bulk set (isotope tags dry at their own ratio). |
 | `physics/PBL/SATMEDMF/satmedmfvdifq.F` / `.meta` (step 13) | New arguments `wtr_frac_wat, wtr_evap_wat`. Isotope sets where `wtr_frac_wat > 0` take `wtr_frac_wat × wtr_evap_wat` for all of the non-land flux (in place of `evap` or the dew path); land part as in step 12. H2O sets unchanged. Without `GFS_surface_composites_post` (`_ps` suite) `wtr_frac_wat` = 0 and the block is the same as before. |
+| `physics/SFC_Models/Land/Noahmp/module_sf_noahmplsm.F90` (2026-12-15) | Diagnostic outputs only, no calculation changed: `vege_flux` returns the ground conductance of `evg` (`cev`) and the canopy-air vapour conductance `rhoair·cpair·caw/gammag`; `bare_flux` the conductance of `evb`; `energy` turns them into mass units (÷ `latheag`) and gives the ground vapour pressures that reproduce `evg` and `evb` exactly (`eah + evg/cev`, `eair + evb/cev`, after the last `tg` update); `noahmp_sflx` passes these 5 values and `eair` out. |
+| `physics/SFC_Models/Land/Noahmp/noahmpdrv.F90` (2026-12-15) | Takes the 6 new outputs of `noahmp_sflx` (0 on glacier points). Ground evaporation of isotope sets in iCLM's flux form (internal function `wtr_noahmp_gev_ratio`, canopy-air steady state with `wtr_noahmp_canopy_ratios`) in place of `wtr_alpha_cg`: soil `a_soil` from the species' bulk set, dew on soil of isotope sets. H2O sets unchanged. No `.meta` change. §7. |
+| `physics/Interstitials/UFS_SCM_NEPTUNE/GFS_surface_composites_post.F90` (2026-12-15) | Open-water isotope flux in iCESM's flux form with NSST's `chh_wat`, `qss_wat`, `tsfc_wat`, any sign; sea-spray part of `evap_wat` at the ocean ratio; tags from the bulk set's net flux. No new arguments, no `.meta` change. §7. |
 
 ### 6.2 SCM repository
 
@@ -276,7 +291,7 @@ all of these arrays have size zero.
 |---|---|
 | Initial values | Bulk sets = model water. Tags = 0, model water, or `wtr_init_frac` × model water (`wtr_init_tags`). Set after `ccpp_physics_init`, so they start from the same water as the physics. |
 | Forcing | With `dqv = dt × qv_force_tend` (the increment the model vapour gets): bulk sets get `+ dqv`; tags lose vapour at their own ratio when `dqv < 0` and get nothing when `dqv > 0` (advected vapour did not evaporate in the column). With `wtr_tag_moisten = .true.`, tags get `+ dqv` like the bulk set. |
-| Clipping | After the physics: `0 ≤ tag ≤ max(bulk, 0)` for each phase. The bulk set is the H2O bulk set, or the model water if there is none. Bulk sets are not clipped. |
+| Clipping | After the physics: `0 ≤ tag ≤ max(bulk, 0)` for each phase. The bulk set is the H2O bulk set, or the model water if there is none. The H2O bulk set is not clipped. **2026-12-17:** isotope bulk sets: negative water → 0, all phases, as iCESM's `qneg3` (§7). |
 
 New fields in `output.nc` (instantaneous, only when tagging is on):
 
@@ -1141,15 +1156,616 @@ Tests to run (cmake needed: new `.meta` arguments and dependencies):
 | Land | `flux_clar_2022081500` | unchanged from step 12 (land point, `wtr_frac_wat` = 0) ✅ 2026-12-09: `landfrac` 1, no sea ice, so `wtr_frac_wat` = 0 and the isotope flux is the step 12 land flux; model fields and H2O sets identical to the 2a run (0); isotopes finite, 0 ≤ tag ≤ bulk |
 | Ocean value | `twpice` and `MOSAiC-AMPS` with `wtr_ocn_dD = -10.`, `wtr_ocn_d18O = -1.` | `twpice`: evaporation δ shifts by about the ocean δ; `MOSAiC-AMPS`: sublimation δ = −10 / −1 ‰ exactly; H2O sets and model unchanged ✅ 2026-12-09 (vs the same runs at 0 ‰): model and H2O fields identical (`twpice` 195, `MOSAiC-AMPS` 201 fields); isotopes finite, 0 ≤ tag ≤ bulk. `MOSAiC-AMPS`: sublimation δD −10.00 ‰, δ¹⁸O −1.00 ‰ at every upward-flux output (sea-ice path in use). `twpice`: evaporation shift median −13.1 ‰ δD, −1.39 ‰ δ¹⁸O (5–95 %: −27…−10.6 and −2.9…−1.1); more than the ocean shift because Craig–Gordon divides the ocean term by 1 − h, less than 1/(1 − h) times it because the near-surface vapour follows (lowest-level vapour −6.4 / −0.69 ‰) |
 
+### Update to NCAR `main` (2026-12-10)
+
+After step 13 was committed (Physics `760f4e30`, SCM `2deb7455`), both repositories were merged with
+NCAR `main` again: Physics 1 commit (`6902bc7a`), SCM 5 commits (`0d9d3b2d`). Both only move the
+Python version of the CI and tool environments to 3.13 (spack-stack) and update GitHub templates
+and workflows; no Fortran, `.meta` or namelist file changes. Physics merged without conflicts
+(`bc770515`); in the SCM (`2fe5f9ac`) only the `ccpp/physics` submodule pointer conflicted,
+resolved by pointing it to the physics merge, which contains NCAR's physics commit. Both branches
+are 0 commits behind NCAR `main` and pushed to the forks. Pushing needs a GitHub token with the
+`workflow` scope, because the merge changes files in `.github/workflows/`.
+
+| Test | Result |
+|---|---|
+| Tagging off, `flux_chaz_2022081500`, after `make` | ✅ 2026-12-10 (with the step 2b build): `output.nc` byte-identical to the baseline (`cmp`) |
+
+### Isotopes, step 2b: kinetic effect for ice (2026-12-10; built and tested)
+
+Goal: ice that grows from vapour in supersaturated air takes up fewer heavy isotopes than in
+equilibrium, because the heavy molecules diffuse more slowly to the crystal (Jouzel & Merlivat
+1984). This sets the d-excess of cold-cloud vapour, snow and polar precipitation. Second, the
+SAMF updraft condensate was made with the liquid α at all temperatures (2a: convective cloud ice
+0.63–0.84 of equilibrium); it now uses the scheme's own liquid/ice split. Physics code only, so
+the same in the 3D UFS; no new arguments, no `.meta` change, no namelist option.
+
+| Process | Before (2a) | Step 2b |
+|---|---|---|
+| Vapour → ice (`wtr_proc_dep_ice`): Thompson vapour–ice/snow/graupel exchange, PBL frost, Noah-MP frost, frost over water and sea ice | α_i(T) | α_i × α_k below 253.15 K, α_k = S_i / (1 + α_i (S_i − 1) D/D_i), S_i = 1 − 0.002 (T − 273.16) (Jouzel temperature form, tuned by iCESM to Antarctic d-excess), at most 2; α_i above 253.15 K |
+| SAMF updraft condensate and cloud-top water (`samfdeepcnv`, `samfshalcnv`) | α_l(T) | `wtr_alpha_mixed`: (1 − f) α_l + f α_i α_k, f = (263.16 − T)/30 within [0, 1], the split the scheme uses for its detrained cloud water |
+
+As iCESM (`wiso_akci`): S_i from temperature, not from the model's own supersaturation
+(iCESM's option `wtrc_use_ice_supsat` is off by default); the kinetic effect switches on at
+253.15 K, so α of vapour → ice jumps there (HDO −9 ‰, H₂¹⁸O −1.8 ‰).
+
+Unit check (scratch, 2026-12-10), α of vapour → ice, HDO / H₂¹⁸O:
+
+| T (K) | 263.16 | 253.16 | 253.14 | 243 | 233 |
+|---|---|---|---|---|---|
+| equilibrium α_i | 1.151 / 1.0169 | 1.173 / 1.0187 | 1.173 / 1.0187 | 1.199 / 1.0207 | 1.228 / 1.0228 |
+| with kinetic effect | 1.151 / 1.0169 | 1.173 / 1.0187 | 1.164 / 1.0169 | 1.183 / 1.0179 | 1.205 / 1.0189 |
+| ε_D − 8 ε_18 (‰), equilibrium / kinetic | 15.8 / 15.8 | 23.4 / 23.4 | 23.4 / 29.2 | 33.2 / 40.6 | 45.4 / 53.5 |
+
+`wtr_alpha_mixed` is exactly α_l at T ≥ 263.16 K (warm convection unchanged bit for bit) and exactly
+1 for H2O. All changed files compile (`ifx`, outside the build).
+
+Rules checked against this document: H2O sets (bulk and tags) have α = 1 exactly, so the H2O
+bulk set still equals the model water and H2O output must be bit-identical to the step 13 runs;
+no model line changes; every fractionating process keeps its own call (only the α changes).
+
+Known simplifications:
+
+- S_i from temperature only (no dependence on the actual vapour excess in the model).
+- The SAMF condensate of one level is one transfer with a blended α, not separate liquid and ice
+  transfers; detrained ice and liquid then share one composition (as before).
+- The supersaturated SAMF downdraft condenses with the liquid α.
+- Freezing of liquid (riming, homogeneous freezing) does not fractionate (as iCESM).
+
+Tests to run (no `.meta` change: `make` only, no cmake). Reference for the tagging-on runs: the
+step 13 runs kept as `scm/run/step13_ocn0_<case>_SCM_GFS_v17_p8_ugwpv1` (`twpice`, `MOSAiC-AMPS`):
+
+| Test | Run | Pass if |
+|---|---|---|
+| Build | `make` | builds ✅ 2026-12-10 |
+| A | `flux_chaz_2022081500`, tagging off | `output.nc` byte-identical to the baseline (also checks the NCAR update of 2026-12-10) ✅ 2026-12-10 (`cmp`) |
+| Warm/no ice | E: `arm_sgp_summer_1997_A`, `--n_itt_out 1` | model and H2O sets identical to step 13; isotopes change only where there is convective ice or deposition |
+| Convective ice | `twpice`, tagging on | model and all H2O fields identical to `step13_ocn0_twpice…`; isotopes finite, 0 ≤ tag ≤ bulk; d-excess of cloud ice and snow higher where T < 253 K |
+| Cold cloud, deposition | `MOSAiC-AMPS`, tagging on | model and all H2O fields identical to `step13_ocn0_MOSAiC…`; isotopes finite, 0 ≤ tag ≤ bulk; cloud ice below 253 K on the kinetic line (enrichment over the local vapour = α_i α_k − 1) |
+
+Results (2026-12-10, `make` only; tagging on, 3 species + `COL`, `'zero'` tags, ocean at 0 ‰;
+reference: the step 13 runs):
+
+| Check | `twpice` | `MOSAiC-AMPS` | SGP A (`--n_itt_out 1`) |
+|---|---|---|---|
+| Model and H2O fields vs step 13 | ✅ 195 of 195 identical | ✅ 201 of 201 identical | ✅ 195 of 195 identical |
+| Isotopes finite, 0 ≤ isotope tag ≤ isotope bulk | ✅ | ✅ | ✅ |
+| Isotope fields changed | 40 of 88 | 40 of 88 | 40 of 88 |
+| Cloud ice HDO enrichment over the local vapour, T 240–253 K, / α_i α_k − 1 (step 13) | 0.65 (0.72) | **1.02** (1.10) | 0.50 (0.56) |
+| Same, T < 240 K | 0.66 (0.78) | **1.03** (1.15) | 0.36 (0.42) |
+| Same, T ≥ 263 K (unchanged by design) | 0.93 (0.93) | — | 0.76 (0.77) |
+| Cloud ice d-excess, T < 253 K, median | +13.4 ‰ (+6.6) | +7.6 ‰ (+3.8) | −14.0 ‰ (−20.3) |
+| Snow d-excess, median | +2.9 ‰ (+0.9) | +7.0 ‰ (+4.4) | −6.9 ‰ (−8.8) |
+| In-cloud vapour d-excess, T < 240 K | −8.0 ‰ (+2.4) | −16.0 ‰ (−12.4) | −13.3 ‰ (−18.4) |
+| Surface precipitation, median δD / d-excess | rain (microphysics) +124.7 / +14.8 ‰ (+124.5 / +13.9) | snow +60.8 / +6.0 ‰ (+65.0 / +3.3) | rain (microphysics) +164.5 / +14.8 ‰ (+168.5 / +13.9) |
+
+What this shows:
+
+- **Bookkeeping:** H2O sets and the model are bit-identical to step 13 in all three cases (α = 1
+  exactly for H2O), so the H2O bulk set still equals the model water.
+- **Deposition (Thompson, `MOSAiC-AMPS`):** the cloud ice below 253 K is now on the kinetic line
+  (1.02–1.03 of α_i α_k − 1, was 1.10–1.15 of it, i.e. on the equilibrium line); between 253 and
+  263 K, where there is no kinetic effect, it is unchanged (0.93–0.95).
+- **d-excess:** ice and snow get higher d-excess in all three cases (as the unit check, ε_D − 8 ε_18
+  larger with the kinetic effect). The cold in-cloud vapour gets lower d-excess where ice grows in
+  place (`MOSAiC-AMPS`, `twpice`), as mass balance requires; on SGP A it rises (−18.4 → −13.3 ‰),
+  where the cold vapour is mostly detrained from convective updrafts that now distil with the ice α.
+- **Convective ice (`twpice`, SGP A)** is lighter than equilibrium with the local vapour, before
+  and after 2b (0.4–0.8). This is not a test of α: convective ice is made in the updraft parcel
+  from vapour that has already been distilled on the way up (Rayleigh), and is compared here with
+  the environment vapour. A larger α (ice instead of liquid below 263 K) depletes the parcel
+  faster, so the detrained ice is lighter still. The expectation written before the runs
+  ("convective ice closer to equilibrium") was wrong for this reason.
+- Warm processes (T ≥ 263 K) do not change, as designed.
+
+### Isotopes, steps 2c and 2d: rain–vapour exchange and kinetic rain evaporation (2026-12-10; built and tested)
+
+Goal: falling rain exchanges molecules with the vapour around it and tends toward isotopic
+equilibrium with it (2c), and rain evaporating into unsaturated air fractionates more than in
+equilibrium because the heavy molecules diffuse more slowly (2d). Together they set the δ and
+d-excess of rain and of the vapour below cloud, and the amount effect. Physics code only (same in
+3D UFS); no namelist option, no `.meta` change.
+
+| Process | Before | Steps 2c, 2d |
+|---|---|---|
+| Rain evaporation (Thompson `prv_rev`; SAMF below cloud; deep-convection downdraft) | `wtr_transfer` with 1/α_l | with 1/α_eff, α_eff = α_l h′ / (1 + α_l (D/D_i)^0.58 (h′ − 1)), h′ = 0.75 + 0.25 rh (iCESM `wiso_akel`); 1/α_l at rh ≥ 1 |
+| Exchange of rain with the vapour (Thompson every level with rain; SAMF below cloud where the rain could evaporate) | none | rain tracer relaxes by `fequil` toward equilibrium with the vapour (rain ratio = α_l × vapour ratio), total tracer kept, no water moved |
+| `fequil` | | 1 − exp(−t_exposure/t_adjust): drop adjustment time of Lee & Fung (2008), as iCESM `wtrc_equil_time`. SAMF: fall time through the layer, radius from the rain rate (Marshall-Palmer). Thompson: the time step (rain is a store), mean-volume radius from rain mass and number |
+
+Sets: every set except the H2O bulk set. H2O tags have α = 1: no fractionation, but the tagged
+shares of rain and vapour mix in proportion, like the model water (as iCESM, which applies its
+equilibration to every tracer but the bulk one). So the H2O bulk set and the model are unchanged
+bit for bit, and the **H2O tag fields change** against step 2b (by design). Isotope tags go through
+the same exchange as their H2O twin tag. The deep-convection downdraft gets only the kinetic
+evaporation, no exchange: its rain is the column's rain pool, far larger than the downdraft
+parcel it would exchange with.
+
+Different from iCESM: in `wtrc_liqvap_equil` the part of the rain that does *not* equilibrate is set
+to the vapour ratio (complete mixing without fractionation), so all rain mixes with the vapour in
+every layer whatever the drop size. Here that part keeps its own composition, which is what the
+adjustment time describes (a 1.5 mm drop falling 200 m equilibrates 12 %). Stewart (1975) is not
+used (iCESM also has it switched off).
+
+Unit check (scratch, 2026-12-10):
+
+| Check | Result |
+|---|---|
+| α of rain evaporation, HDO, 293 K, rh 0.3 / 0.6 / 0.9 / 1.0 | 0.902 / 0.912 / 0.920 / 0.922 (equilibrium 1/α_l = 0.922); H₂¹⁸O 0.985 / 0.987 / 0.990 / 0.990; H2O exactly 1 |
+| `fequil` HDO, 290 K, 900 hPa, radius 0.1 / 0.5 / 1.5 mm: falling 200 m; held 600 s | 1.00 / 0.61 / 0.12; 1.00 / 1.00 / 0.95 |
+| Full exchange, HDO: vapour −100 ‰ (0.01), rain 0 ‰ (0.001) | rain −18.7 ‰, vapour −98.1 ‰, rain/vapour = α_l exactly; tracer kept to 1e-18 |
+| H2O tag, vapour 20 % tagged, rain 40 %; fequil 0 / 0.5 / 1 | rain 40 / 30.9 / 21.8 %, tracer kept exactly |
+| Tag = bulk (ratio 1 everywhere), fequil 0.7 | ratio stays 1 to 6e-16 (test C holds to rounding) |
+
+All changed files compile with the build's flags (`ifx -fpp -real-size 64`, outside the build).
+
+Known simplifications:
+
+- SAMF exchange uses the layer-mean vapour (as the model's own rain evaporation); no exchange in
+  the updraft (the condensate forms there in equilibrium with the parcel).
+- Thompson: drops of one size per level (mean volume radius), exposure = time step.
+- Snow and graupel do not exchange (as iCESM: ice does not equilibrate).
+
+Tests to run (no `.meta` change: `make` only). References: the step 2b runs, kept as
+`scm/run/step2b_<case>_SCM_GFS_v17_p8_ugwpv1` (`twpice`, `MOSAiC-AMPS`, `arm_sgp_summer_1997_A`):
+
+| Test | Run | Pass if |
+|---|---|---|
+| Build | `make` | builds ✅ 2026-12-10 |
+| A | `flux_chaz_2022081500`, tagging off | `output.nc` byte-identical to the baseline ✅ 2026-12-10 (`cmp`) |
+| Rain, ocean | `twpice`, tagging on | model and H2O bulk fields identical to step 2b; H2O tag fields change; isotopes finite, 0 ≤ tag ≤ bulk; surface rain closer to equilibrium with the lowest-layer vapour (2b: rain δD +125 ‰ against vapour −61 ‰, equilibrium about +20 ‰); rain d-excess lower, sub-cloud vapour d-excess higher where rain evaporates |
+| Rain, land | E: `arm_sgp_summer_1997_A`, `--n_itt_out 1` | as `twpice`; isotope budget closes as before (`notes/budget_tags.py`) |
+| Snow | `MOSAiC-AMPS` | model and H2O bulk identical to step 2b; little change (little rain) |
+
+Results (2026-12-10, `make` only; tagging on, 3 species + `COL`, `'zero'` tags; reference: the
+step 2b runs). Rain: surface rain of the set with H2O rain > 1e-8 m s-1 (hourly output for
+`twpice`, every step for SGP A); "equilibrium" = α_l(T₁) × the lowest-layer vapour.
+
+| Check | `twpice` | SGP A (`--n_itt_out 1`) | `MOSAiC-AMPS` |
+|---|---|---|---|
+| Model and H2O bulk fields vs 2b | ✅ 173 of 173 identical | ✅ 173 of 173 identical | ✅ 179 of 179 identical |
+| H2O tag fields changed (mixing, by design) | 9 of 22 | 10 of 22 | 10 of 22 |
+| Isotopes finite; tags ≥ 0 and ≤ max(bulk, 0) | ✅ | ✅ | ✅ |
+| Column budget max \|R\| H2O / HDO / H218O / tags | — (hourly) | ✅ 0.35 / 0.42 / 0.36 / 0.04–0.05 mm (2b: 0.35 / 0.40 / 0.36 / 0.04–0.05) | — |
+| Microphysics rain δD, median: model / equilibrium | +36.8 / +24.4 ‰ (2b: +73.0 / +19.9) | +89.7 / +79.3 ‰ (2b: +156.1 / +67.8) | (no rain) |
+| Convective rain δD, median: model / equilibrium | +19.8 / +15.9 ‰ (2b: +48.0 / +5.3) | +84.9 / +78.3 ‰ (2b: +125.6 / +72.8) | |
+| Rain d-excess, microphysics / convective | +6.8 / +8.2 ‰ (2b: +5.3 / +11.2) | +7.7 / +5.5 ‰ (2b: +14.1 / +11.3) | |
+| Lowest 10 levels vapour, mean δD / d-excess | −53.4 / +10.0 ‰ (2b: −60.3 / +9.5) | +3.1 / +1.1 ‰ (2b: −4.2 / −0.2) | −90.4 / −9.7 ‰ (2b: −90.8 / −9.7) |
+| `COL` share of microphysics rain | 0.114 (2b: 0.048) | 0.195 (2b: 0.121) | |
+| corr(rain rate, rain δD), microphysics / convective | −0.42 / +0.16 (2b: −0.64 / −0.54) | +0.84 / +0.60 (2b: +0.64 / −0.86) | |
+
+Isotope bulk condensate has rounding-level negative values where the model water is 0 (down to
+−1.2e-11 in `qr_HDO` on SGP A); the same sizes are in the step 2b runs (fewer points now), and the
+clip sets the tag to 0 there.
+
+What this shows:
+
+- **Bookkeeping:** model and H2O bulk bit-identical to 2b; isotope and tag budgets close as before.
+- **Exchange works:** surface rain is now within 4–12 ‰ δD of equilibrium with the near-surface
+  vapour (2b: 25–90 ‰ heavier). The rain gives heavy isotopes to the sub-cloud vapour (δD up by
+  7 ‰), and its `COL` share moves toward that of the near-surface vapour, which is mostly surface
+  water. The rest of the offset is the kinetic enrichment of evaporating drops (2d).
+- **Amount effect is weaker or reversed** (corr from −0.5…−0.9 to −0.4…+0.8). Small drops in
+  light rain now equilibrate with the vapour and lose the enrichment from evaporation, while large
+  drops in heavy rain keep some of their cloud signal. In nature the amount effect comes mostly
+  from the vapour being depleted by convective downdrafts and recycling, which the rain then takes
+  up (Lee & Fung 2008); in the SCM the large-scale forcing brings vapour at δ = 0 all the time,
+  which damps that vapour signal. So the SCM amount effect is not a test of this step; to look at
+  again with realistic advected vapour (3D, or an SCM option for the δ of the forcing).
+
+### Tests C and D with land and isotopes (2026-12-10)
+
+First run of tests C and D with the Noah-MP tracer stores (step 12) and with isotopes whose δ
+varies (land water at δD −50 ‰, enriched rain). Cases `flux_clar_2022081500` (summer: soil
+evaporation, transpiration, canopy, dew) and `flux_clar_2023011500` (winter: snow, frost), 48 h,
+3 species + `COL`. Check: every tag field = f × its bulk field (air, all phases, precipitation,
+`QFLX`, the 4 land stores `LW*` and 7 land fluxes `L*`), H2O, HDO and H218O.
+
+Test C found two bugs, both fixed:
+
+| Bug | Where | Effect | Fix |
+|---|---|---|---|
+| In test mode, tags got `+ dqv` also where the forcing dries the air; isotope bulk sets dry at their own ratio | `scm/src/scm_water_tracers.F90`, `wtr_host_forcing` | Test mode only: HDO tag vs HDO bulk 14 % off after 48 h (summer), invisible before because δ was 0 everywhere | In test mode tags get the forcing of their bulk set: `+ dqv` (× `wtr_tag_frac`) where it moistens, and isotope tags dry at their own ratio (column ratio beyond), as isotope bulk sets. Normal runs and H2O tags unchanged |
+| After the convective sub-stepping of isotopes, isotope tags were limited to the column range of their ratio to the H2O tag (`wtr_ratio_limit`); isotope bulk sets were not limited | `samfdeepcnv.f`, `samfshalcnv.f` | Normal runs too: where downdraft rain evaporation makes vapour heavier than any level before the scheme, the tag was cut back and the bulk set was not (first at step 105, 660 hPa, HDO tag 0.1 % below the bulk set) | The same limiter for isotope bulk sets, against the model vapour. Isotope bulk results change where it acts (see below); model and H2O sets unchanged |
+
+Results after the fixes (2026-12-10, max |tag − f·bulk| relative to max |bulk|, points with bulk ≥ 0):
+
+| Test | `flux_clar_2022081500` | `flux_clar_2023011500` |
+|---|---|---|
+| C (`'bulk'`, test mode) | ✅ 0 in every land store and flux; air ≤ 2e-17 | ✅ 0 land; air ≤ 4e-14 |
+| D (`'fraction'`, f = 0.5) | ✅ 0 in every land store and flux; air ≤ 1.5e-15, except one point of HDO rain at 2.3e-9 (4e-8 of the local value: float32 output) | ✅ 0 land; air ≤ 6e-14 |
+
+The only other value above 1e-12 in test C, H2O `LWSNOW` 5.4e-6, is relative to a store that never
+holds more than 4e-28 mm in August (model snow 0): the tag differs by 2e-33 mm, rounding.
+
+What this shows: with varying δ, every process in the land, the surface fluxes, convection and the
+microphysics keeps a tag that is a fixed fraction of its bulk set at that fraction, for the H2O
+and the isotope sets. Outputs kept as `scm/run/testC_flux_clar_<date>_…` and `testD_…`.
+
+Effect of the limiter fix on normal runs (`'zero'` tags, compared with the step 2c/2d runs kept as
+`scm/run/step2cd_<case>_…`, 2026-12-10):
+
+| Check | `twpice` | SGP A (`--n_itt_out 1`) | `MOSAiC-AMPS` |
+|---|---|---|---|
+| Model and H2O sets (bulk and tags) | ✅ 195 of 195 identical | ✅ 195 of 195 identical | ✅ 201 of 201 identical |
+| Isotope fields changed | 40 of 88 | 31 of 88 | 0 (no deep convection with rain) |
+| Vapour δD change, mean over time, below 500 hPa | 1–4 ‰ (heavier) | 1–2 ‰ (lighter near the surface) | 0 |
+| Vapour δD change near cloud top (q < 0.2 g/kg) | mean 9–22 ‰, max 276 ‰ | mean up to 49 ‰ at 200 hPa, max 242 ‰ | 0 |
+| Level-to-level noise of vapour δD (mean \|2nd difference\|) | 5.1 ‰ (was 6.8) | 3.3 ‰ (was 4.1) | |
+| Surface rain δD, median | conv. +21.1 (was +19.8), micro. +39.7 (was +36.8) ‰ | conv. +82.5 (was +84.9), micro. +87.8 (was +89.7) ‰ | |
+| Isotope budget max \|R\| HDO / H218O | | ✅ 0.29 / 0.35 mm (was 0.42 / 0.36) | |
+
+The large changes are where the limiter is meant to act: near cloud top, where the sub-stepped
+fields are tiny and their quotient is noise; the bulk sets now get the same cap as the tags, and
+the vertical noise and the time spread of δD there go down. In the lower and middle troposphere
+the change is a few ‰.
+
+Fraction test f = 0.3 on `twpice` and SGP A (2026-12-10; SGP A reads
+`input_GFS_v17_p8_ugwpv1_ps.nml`, which needs the same test settings). SGP A failed at the first
+deep convection (step 287): HDO tag up to 35 % off 0.3 × bulk at the cloud-top levels, H2O tags
+exact. Two more places where isotope tags and isotope bulk sets took different paths in the SAMF
+isotope sub-stepping, both fixed (`samfdeepcnv.f`, `samfshalcnv.f`, `water_tracers_utils.F90`):
+
+| Difference | Fix |
+|---|---|
+| Twin of the sub-stepping: the model vapour and its sources (`dellaq`) for isotope bulk sets, the H2O tag and its tracer sources for isotope tags. The H2O tag ends equal to f × model (H2O limiter), but its sources at cloud top differ from the model's | The H2O set of the same kind for both (`wtr_h2o_twin`: H2O bulk set for an isotope bulk set); the model vapour only if there is no H2O bulk set |
+| Levels that set the range of the isotope ratio limiter, and of the column ratio `wrc`: every level for tags, levels with water > 1e-7 for bulk sets (`wrc`) or every level for both (limiter). Levels the scheme had at its floor (1e-10) have meaningless ratios | Levels where the model water > `wtr_qmin_ratio` (1e-7), for tags and bulk sets alike (new optional argument `qsel` of `wtr_ratio_limit`) |
+| (also) Where the twin has no sub-stepped ratio, a tag was set to its evaporated rain only, a bulk set kept the scheme's value | The scheme's value for both (then limited). Replaced after the f = 0.7 test, see below |
+
+Results after the fixes (max |tag − 0.3·bulk| / max |bulk|):
+
+| Case | H2O | HDO | H218O |
+|---|---|---|---|
+| SGP A | ✅ ≤ 2.8e-8 | ✅ ≤ 2.8e-8 | ✅ ≤ 2.8e-8 |
+| `twpice` | ✅ ≤ 2.2e-8 | ✅ ≤ 2.8e-8, snowfall 2.8e-6 | ✅ ≤ 2.2e-8, snowfall 3e-7 |
+
+2e-8 is the float32 output (0.3 is not exact in binary). The `twpice` snowfall values are 8 of 544
+steps with large-scale snowfall ~3e-16 m s-1 (absolute error 4e-20; the H2O tag there is exactly
+0.3). Model and all bulk sets of the test runs are identical to the normal runs of the same build.
+Outputs kept as `scm/run/testD03_<case>_…`.
+
+These fixes change the isotope bulk sets of normal runs (twin and levels), not the model or the
+H2O sets. Normal runs with the final build, compared with the runs before these fixes (`lim_<case>`):
+
+| Check | `twpice` | SGP A | `MOSAiC-AMPS` |
+|---|---|---|---|
+| Model and H2O sets | ✅ 195 of 195 identical | ✅ 195 of 195 identical | ✅ 201 of 201 identical |
+| Vapour δ change | ≤ 0.02 ‰ everywhere | 0 below 230 hPa; at the top cloud level (167 hPa) mean 10.5 ‰, max 130 ‰ | 0 |
+| Surface rain δ | unchanged (≤ 0.01 ‰) | unchanged | |
+| Isotope budget max \|R\| HDO / H218O | | ✅ 0.29 / 0.35 mm (unchanged) | |
+
+So the fixes act only at the near-empty levels at the top of deep convection (SGP A), where the
+bulk set had used ratios of the scheme's floor water.
+
+Fraction test f = 0.7 (2026-12-10). `twpice` passed; SGP A failed: 1.2e-5 over the run, up to
+7 % at step 287 (first deep convection, cloud top level 73), levels 65–66. Found with a temporary
+per-stage check in deep convection, Thompson and the host (ratio tag × H2O bulk / (isotope bulk ×
+H2O tag) − 1 after each stage, printed where > 1e-9; removed after the fix). The input to deep
+convection was exact; the rain–vapour exchange below cloud (step 2c) gave the tag and the bulk
+set evaporated-rain amounts (`wiev`) of opposite sign. Cause and fix (`samfdeepcnv.f`,
+`samfshalcnv.f`):
+
+| Cause | Fix |
+|---|---|
+| The exchange read the isotope vapour from `new_qtr`, which at that point holds the scheme's explicit isotope values. Those are what the sub-stepping replaces: at the cloud-top levels they are far off (HDO tag 4 × its H2O tag at level 65). The exchange of tags and bulk sets, and of normal runs, used a wrong vapour composition there | The vapour the rain meets = the level's isotope ratio to the model vapour before the scheme × the model vapour now (`qtr/q1 × new_q1`); no exchange where the model vapour ≤ `wtr_qmin_ratio` |
+| Where the twin has no sub-stepped ratio (sub-stepped twin ≤ 0), the isotope kept the scheme's explicit value | The isotope keeps its own composition: the twin's new vapour × the isotope/twin ratio of the level before the scheme (the column's where the level has no water), + its evaporated rain. Proportional for tags and bulk sets by construction |
+
+Full set after the fixes (2026-12-10, one build; max |tag − f·bulk| / max |bulk| over every field:
+air, all phases, precipitation, `QFLX`, land stores and fluxes; temporary namelist copies with the
+test settings, passed with `-n`, so the default namelists stay unchanged):
+
+| Test | `twpice` | SGP A | `MOSAiC-AMPS` | `flux_clar_2022081500` |
+|---|---|---|---|---|
+| D, f = 0.3 | ✅ ≤ 2.2e-8 * | ✅ ≤ 2.8e-8 | | |
+| D, f = 0.5 | ✅ ≤ 4.5e-8 * | ✅ ≤ 2.0e-8 | | |
+| D, f = 0.7 | ✅ ≤ 5.4e-8 * | ✅ ≤ 5.6e-8 (was 1.2e-5) | | |
+| D, f = 0.9 | ✅ ≤ 8.0e-8 * | ✅ ≤ 8.1e-8 | ✅ ≤ 8.3e-8 | ✅ ≤ 9e-8 (land stores and fluxes too) ** |
+| C (`'bulk'`) | | | | ✅ 0 or ≤ 1e-17 ** |
+
+\* Except the large-scale snowfall of the isotope sets, 2.8e-6 to 8.3e-6: the model's snowfall
+in `twpice` is exactly 0, the sets carry ≤ 1.3e-14 m s-1 (1e-6 mm/day, already in the `final_`
+and step 2b runs), and the largest error is at 1.5e-16 m s-1. \*\* Except the H2O `LWSNOW` store
+(1.4e-5, test C 3.3e-6), which never holds more than 4e-28 mm in August.
+
+Normal runs (`'zero'` tags) of the same build against the `final_<case>` runs before these two
+fixes:
+
+| Check | `twpice` | SGP A | `MOSAiC-AMPS` |
+|---|---|---|---|
+| Model fields | ✅ 141 of 141 identical | ✅ 141 of 141 identical | ✅ 147 of 147 identical |
+| H2O bulk fields | ✅ 19 of 19 identical | ✅ 19 of 19 identical | ✅ 19 of 19 identical |
+| Vapour δD change, mean / max | 0.15 / 16.8 ‰ (563 hPa) | 0.22 / 19.3 ‰ (92 hPa) | 0 |
+| Vapour δ¹⁸O change, max | 11.0 ‰ | 3.4 ‰ | 0 |
+| Total rain δ change (convective, microphysics) | HDO +0.12, −0.21 ‰; H218O ≤ 0.02 ‰ | HDO +0.96, +0.10 ‰; H218O ≤ 0.14 ‰ | (no rain) |
+
+So tags follow their bulk set at any fraction, through every scheme and surface; the isotope bulk
+sets change only where convective rain exchanges with the vapour.
+
+Open points from these tests:
+
+- **Ratio limiter in convection.** The range is that of the column before the scheme. While the
+  column has one ratio (δ = 0 at the start of a run, or the SCM forcing at δ = 0), the range is a
+  single value and the limiter undoes the fractionation convection made (seen in the stage
+  check: every level reset to ratio 1 in the first convection steps of SGP A). To measure how
+  often and how much it acts, then decide.
+- Thompson rain: at two levels, with rain of 1e-9 to 1e-7 kg/kg, tag and bulk differ by up to
+  7e-5 of the local value on entry to the microphysics (SGP A, f = 0.7). Not visible in any output
+  field; not traced.
+
+### Fix: land snow on coastal grid points (2026-12-11)
+
+Found in the science runs of the 14 March 2023 nor'easter (`flux_sout_2023031400`, Southold,
+land fraction 0.6): the H2O bulk soil water rose above the model's (4.4 mm after 48 h, top two
+layers, growing while it rained); `flux_voor_2023031400` (land fraction 1) was exact. A temporary
+check in `noahmpdrv` (removed) showed the model's land snow at the start of each step was 0.600 of
+its value at the end of the step before, while the tracer snow was unchanged: on a fractional grid
+`GFS_surface_composites_post` sets `weasd = landfrac × weasd_lnd` (+ snow on ice) and
+`GFS_surface_composites_pre` takes it back as `weasd_lnd`. The model loses that snow (model
+behaviour, not changed); the extra tracer snow melted into the soil. Fix: the tracer snow pack
+follows in `GFS_surface_composites_post` (§6.1). `.meta` change: cmake.
+
+| Check (2026-12-11) | Result |
+|---|---|
+| `flux_sout_2023031400`: model fields vs before the fix | ✅ 147 of 147 identical |
+| `flux_sout_2023031400`: H2O bulk land stores − model | ✅ snow 6e-8 mm (was 0.13), soil 8e-6 mm (was 3.5), canopy 2e-6, aquifer 0 |
+| `flux_voor_2023031400` (land fraction 1) | ✅ model identical; land stores unchanged |
+| Test D, f = 0.7, `flux_sout_2023031400` | ✅ ≤ 6.5e-8 in every field, land stores and fluxes included |
+
+Seen at the same time (model setup, not tracers): Noah-MP starts these casegen cases with its
+default aquifer (`wa` = 4900 mm), which then feeds the soil 30–160 mm in 48 h
+(`flux_clar_2022081500` 160 mm). The soil water δ there is mostly aquifer water (at the initial
+land δ).
+
+
+### Surface isotope fluxes in iCESM's flux form (2026-12-15; built and tested 2026-12-16)
+
+Why: the gabls3_noahmp analysis (2026-12-15) showed night soil evaporation at δD −972…−1000 ‰
+(hours 8–11, h ≈ 0.93–0.99), then a jump to −121 ‰ where h ≥ 0.98. Both come from the ratio form
+of Craig-Gordon in `wtr_alpha_cg`, R_E = (1−k)(R_s/α − h R_v)/(1−h): the 1/(1−h) blows up near
+saturation, so it is clamped to [0, 2] and replaced by 1/α above h = 0.98. iCESM does not use this
+form. It writes the isotope flux as a conductance times a vapour difference, which has no
+singularity, needs no clamp, and can have either sign:
+
+- Ocean, iCESM1.2 `models/csm_share/shr/water_isotopes.F90`, `wiso_flxoce` (also
+  `SourceMods/src.drv_debugwiso/water_isotopes.F90` l.526–636 of the local iCESM1.3 copy):
+  `delq = wtbot − ssq·Roce/alpha; qflx = tau·alpkn·re·delq/ustar`, i.e.
+  F_i = (ρ C_E U)(1 − k)(q_s R_ocean/α_l(T_s) − q_i). The Schmidt (1999) ratio form is
+  commented out there.
+- Bare soil, iCESM1.2 `models/lnd/clm/src/clm4_0/biogeophys/BareGroundFluxesMod.F90`:
+  `wtr_qflx_evap_soi = wtr_raiw·(RSoilWater·qg/alpeq − forc_wtr_q)` (fsoieq = 1),
+  `wtr_raiw = ρ/(alpk·raw)` (× `soilbeta`), `alpk = wiso_alpkin_m78(isp, 0.67)` = (1/difrm)^0.67;
+  alpeq = α_l(T_grnd) for evaporation above 0 °C and for dew, alpeq = 1 and no kinetic factor
+  for evaporation at or below 0 °C. (The local iCESM1.3 copy uses an MJ79 fit for alpk instead;
+  we follow iCESM1.2, the version linked by the user, which matches our exponent 0.67.)
+- Ground under the canopy, iCESM1.2 `CanopyFluxesMod.F90` (ground component) with the canopy
+  vapour from `HydrologyTracerCanopy` (local `SourceMods/src.clm/HydrologyTracer.F90`): the same
+  flux form into the canopy air, with the canopy-air ratio from its steady state.
+
+**Ocean (`GFS_surface_composites_post`).** For each isotope bulk set:
+F_i = (`chh_wat`/ρ) · `wiso_kmol` · (`qss_wat`·R_ocean/α_l(`tsfc_wat`) − q_i) + spray part, with
+ρ = `prsl1`/(R_d T₁ (1 + 0.608 q₀)), q₀ = max(q₁, 1e-8) (both exactly as in `sfc_nst`), q_i the
+set's lowest-layer vapour. `chh_wat`/ρ·(`qss_wat` − q₀) is NSST's diffusive evaporation
+(`sfc_nst.f90` l.327–336, 628), so for water (R = α = 1 − k = 1) the formula gives it exactly.
+Any sign: dew over water uses the same formula (iCESM). The kinetic factor, ocean ratio and
+α are those of step 13.
+
+**Sea spray (assumption).** NSST adds a spray term to `evap` (`sfc_nst.f90` l.641–659,
+`lseaspray = .true.` in this suite). Its size is the rest, `evap_wat − chh_wat/ρ·(qss_wat − q₀)`
+(0 without spray). It is given the ocean ratio without fractionation, as if the drops evaporate
+completely. This is the hypothesis of Thurnherr et al. (2020, ACP 20, 5811), not a measured
+result (they call it difficult to measure and still an open question); iCESM has no spray.
+A negative rest (air supersaturated over the drops, rare) takes vapour at the bulk set's own
+ratio. Rough size from NSST's constants: < 2 % of the open-water evaporation below 10 m s⁻¹,
+about 10 % at 15 m s⁻¹, as large as the diffusive part at 20–25 m s⁻¹.
+
+**Land (Noah-MP).** Noah-MP's ground evaporation is `fgev = fveg·evg + (1 − fveg)·evb`
+(`module_sf_noahmplsm.F90`, `energy`), with `evg = cev·(estg·rhsur − eah)` into the canopy air
+(`vege_flux`) and `evb = cev·(estg·rhsur − eair)` into the forcing air (`bare_flux`); only the sum
+reached the driver. Noah-MP now passes out (no calculation changed) each part's conductance,
+the canopy-air conductance, the ground vapour pressure that gives `evg` / `evb` exactly (the
+Newton update of `tg` makes them differ slightly from `estg·rhsur`) and `eair`. The isotope ratio
+of the ground evaporation, for the species' bulk set, is then
+
+  R_E = [fveg·G_g·k·(e_gv R_s/α − eah R_c) + (1 − fveg)·G_b·k·(e_gb R_s/α − eair R_a)] / (same with R = α = k = 1)
+
+(without vegetation: the bare part alone, weight 1, as `fgev = evb`). R_s: top soil layer of the
+bulk set; R_a: lowest-layer vapour; α = α_l and k = difrm^0.67 above 0 °C and for dew, 1 and 1
+for evaporation at or below 0 °C (each part at its own ground temperature, `tgv` / `tgb`). R_c, the
+canopy air, from its steady state:
+fveg·G_a·(x − eair R_a) = E_can R_can + E_tr R_tr + fveg·G_g·k·(e_gv R_s/α − x), and R_c = x / x_water
+(as iCLM's `RCanopyVaporSteady = numer/denom`), with R_can the canopy store (dew ratio when
+E_can < 0) and R_tr the root-zone soil water weighted as the transpiration takes it.
+`a_soil = R_E/R_s` replaces `wtr_alpha_cg` in `wtr_lnd_step`; dew on soil without snow: the bulk set
+at R_E, a tag at R_E × its share of the bulk set's vapour. Frost on snow, leaves and transpiration
+are unchanged. Where Noah-MP and iCLM differ: Noah-MP has no litter layer (iCLM: no kinetic
+effect through it, so nothing is lost) and a soil surface resistance `rsurf` inside the
+conductance (iCLM: `soilbeta`); the kinetic factor is applied to the whole conductance in both.
+iCLM's leaf-water model (steady-state Craig-Gordon in the leaves) is not added: transpiration
+stays at the root-zone ratio, which is what iCLM forces as its steady state
+(`wtr_qflx_tran_veg = RXylemWater·qflx_tran_veg`).
+
+**Tags.** As the H2O tags (`satmedmfvdifq`) and iCESM's tags: the net flux of the species' bulk
+set × `wtr_tag_frac` where it is upward, × the tag's share of the bulk set's vapour where it is
+downward. A tag that is f × its bulk set stays so (tests C and D).
+
+Rules checked against both READMEs: H2O sets (bulk and tags) do not use any of the changed code,
+so the H2O bulk set still equals the model water and tests A–D keep their meaning; tagging off:
+nothing new runs (Noah-MP's extra outputs are computed but not used); the model is unchanged
+(Noah-MP's new outputs are copies or ratios of its own values after they are computed).
+Prescribed-flux cases (`_ps` suite) do not run either routine: unchanged.
+
+Note on δ of the soil flux: with h → 1 the net water flux goes to 0 while the isotope flux stays
+finite (unit check, HDO, soil −50 ‰, vapour −150 ‰, 290 K: δ of the flux −120 ‰ at h = 0.5,
++279 ‰ at 0.95, +2049 ‰ at 0.99, −1271 ‰ at 1.02; the old ratio form gave −128 ‰ from h = 0.98 on).
+The land step moves the isotope flux itself (`a_soil × R_s × seva` = F_i), so the stores stay
+smooth. Canopy-air check (same values, G_a = 1e-4, G_g = 2e-5, fveg 0.6): canopy vapour −146 ‰,
+between the air (−150 ‰) and the transpiration (−50 ‰), as expected for a well-ventilated canopy.
+
+Removed from use: `wtr_alpha_cg` (kept in `water_tracers_utils.F90`, no caller now), its
+h ≥ 0.98 switch and [0, 2] clamp.
+
+Tests to run (no `.meta` change: `make` only). Baselines copied to `scm/run/pre1215_<case>_…`
+(outputs of the code before this change):
+
+| # | Test | Run | Pass if |
+|---|---|---|---|
+| 1 | Build | `make` | builds |
+| 2 | Land, vegetated + bare | `gabls3_noahmp` | model fields identical to `pre1215`; H2O bulk = model; land stores of the H2O bulk set = model; isotopes finite, 0 ≤ tag ≤ bulk; the isotope soil flux (`LESOIL_HDO`) continuous through the night (no jump at h = 0.98, no clamp to 0). Its δ may be very large or negative where the net water flux is near 0: the isotope exchange flux stays finite there (a property of the flux form, also in iCESM), so judge the flux and the soil-water δ, not the δ of a near-zero flux |
+| 3 | Land, summer | `flux_clar_2022081500` | as 2 |
+| 4 | Land, winter (frozen ground, snow, frost) | `flux_clar_2023011500` | as 2 (model fields vs `testC_flux_clar_2023011500_…`) |
+| 5 | Ocean | `twpice` | model fields identical; H2O sets identical; isotope flux close to `pre1215` (same formula without the clamp; spray small at these winds) |
+| 6 | Coast, storm (land 0.6, ocean, wind, spray) | `flux_sout_2023031400` | as 2 and 5; spray share of `evap_wat` reported |
+| 7 | Sea ice | `MOSAiC-AMPS` | everything identical to `pre1215` (all sea ice: open-water code not used) |
+| 8 | Prescribed fluxes | `arm_sgp_summer_1997_A` | everything identical to `pre1215` |
+| 9 | Test D, f = 0.7 | `flux_sout_2023031400` with `input_wtrD07.nml` | every tag field = 0.7 × its bulk field (air, land stores and fluxes) |
+
+**Results (built and run by the user 2026-12-16; checked with `notes/check_1215.py`; logs
+`f1215_*.log` in the scm_logs folder). All 9 pass.**
+
+| # | Result |
+|---|---|
+| 1 | built; all 8 runs status 0 |
+| 2 | `gabls3_noahmp`: model fields 147/147 identical; H2O bulk = model (qv 0, land stores 0); H2O tracer fields 44/44 identical to `pre1215`; isotopes finite, no negative land stores. Soil layer 1 δD −50 → −34.6 ‰ (was −39.4), smooth. Soil-flux δD time mean −248 ‰ (was −195), δ18O −43.4 (was −40.8). Flux δD beyond ±1000 ‰ at 5 of 21 times, all where the water flux is ≤ 2e-6 kg m-2 s-1 (together 1 % of the soil evaporation); the most negative is −287 000 ‰ (a near-zero net flux, as expected). Dew δD +1700 to +4100 ‰ (net dew 0.4–0.9 mg m-2 s-1, an isotope exchange flux larger than the net flux near saturation) |
+| 3 | `flux_clar_2022081500`: as 2 (147/147, 44/44). Soil layer 1 δD end +8.8 ‰ (was +7.6). Soil-flux δD time mean −182 ‰ (was −155); beyond ±1000 ‰ at 8 times, ≤ 0.65 % of the soil evaporation. Dew δD mostly +2800 to +8400 ‰ at net dew 0.1–1 mg m-2 s-1 |
+| 4 | `flux_clar_2023011500` vs `testC_…`: model fields 147/147 identical; H2O bulk = model. (The H2O tag fields differ from `testC_…` only because that run used the tag = bulk namelist.) Soil-flux δD median −83.0 ‰ (−83.2), no value beyond ±1000 ‰: frozen ground, α = k = 1 |
+| 5 | `twpice`: model fields 141/141 identical; H2O sets 44/44 identical; flux δD median −98.4 ‰ (was −98.6), 5–95 % −174.6 to −69.8 (was −174.7 to −69.8) |
+| 6 | `flux_sout_2023031400`: as 2 and 5 (147/147, 44/44). Flux δD median −113.7 ‰ (was −131.6); soil layer 1 δD end +9.6 ‰ (was +7.1); dew δD +25 to +33 ‰. The `qr` isotope minimum of −2e-10 is the same as in `pre1215`. The spray share of `evap_wat` was not reported: it is not an output field |
+| 7 | `MOSAiC-AMPS`: all model, H2O and 88/88 isotope fields identical to `pre1215` |
+| 8 | `arm_sgp_summer_1997_A`: all model, H2O and 88/88 isotope fields identical to `pre1215` |
+| 9 | Test D: worst max\|tag − 0.7 bulk\|/max\|bulk\| = 1.0e-6 (`qr_HDO_COL`, the same as `pre1215`); the land stores ≤ 6e-8 |
+
+The "tags > bulk" flags of the check script (`ql_*_COL` in gabls3, `LWSNOW_*_COL` in flux_clar
+August, `qr_HDO_COL` in flux_sout) are in `pre1215` too: round-off where the bulk is ~ −1e-27.
+The check script now skips points with |bulk| < 1e-18 (iCESM `wtrc_qmin`,
+`water_tracer_vars.F90`) and has a new check: water of a set left where the H2O bulk set is
+< 1e-18.
+
+### Water left in the isotope sets where the model has none (2026-12-16; built and tested 2026-12-16)
+
+The new check found isotope and tag water where the model's water is 0, in every case and in
+`pre1215` too (older than the change above): cloud water up to 1.7e-6 kg/kg (SGP A, one step,
+levels 1–21; `twpice` 80 points), rain −7e-10 to +1e-11 (`flux_sout`, SGP A, `twpice`).
+iCESM's rule is that a set follows the water to 0 (`wtrc_ratio`: below `wtrc_qmin` the ratio is
+not taken from the near-zero water). Found with temporary checks (removed) at the entry of the
+PBL scheme, after its borrowing, and at the entry and exit of the Thompson microphysics:
+
+1. **PBL borrowing** (`satmedmfvdifq.F`, all cloud-water leftovers). The solver can leave the
+   model's cloud water slightly negative while a set's cloud water is positive (or negative by a
+   different amount: it holds the set's own ratio). The model fills its negative cloud water from
+   vapour; the tracer code moved the model's amount at the vapour ratio, so the set kept its own
+   value plus that difference (e.g. step 280 of SGP A: model −6.5e-9 → 0, HDO +2.8e-9 → +9.3e-9,
+   growing to +1.7e-6 at level 21). No leftover rain came from here.
+   **Fix:** the model's two borrowings are repeated on each set's own water. Where the model's
+   negative cloud water (rain) is set to 0, the set's cloud water (rain) goes into its vapour;
+   where the model's vapour is used up instead, the set's vapour goes into its cloud water
+   (rain). No fractionation (a numerical fix, as before); each set keeps its mass; for the H2O
+   bulk set it is the model's own arithmetic. New local `wqr0` (model rain before the
+   borrowing); `wdql`, `wdqr` and the two `wtr_transfer` calls are gone.
+2. **Thompson microphysics, final step** (`module_mp_thompson.F90`, all rain leftovers: not
+   present at the entry, present at the exit; all sets but the H2O bulk set, tags too). The
+   model sets rain, snow and graupel ≤ `R1` to exactly 0. The tracer step (`wtr_net`) moves the
+   set's water out with `wtr_transfer`, which does nothing where the set's water is ≤ 0 or the
+   model's was ≤ 0 before the step, so rounding left from the earlier steps of the scheme stays.
+   **Fix:** after `wtr_net`, in a condensate store the model leaves at exactly 0, the set's water
+   still in it (either sign) joins the set's vapour, no fractionation. Linear, so test D holds.
+
+Tracer code only; no model value changes.
+
+| File | Change |
+|---|---|
+| `physics/PBL/SATMEDMF/satmedmfvdifq.F` | the borrowing move as above |
+| `physics/MP/Thompson/module_mp_thompson.F90` | the leftover move after the final `wtr_net` |
+
+Tests to run: the 8 runs of the table above, against `pre1215_*`. Pass if: model fields
+identical; H2O bulk = model; test D ≤ 1e-6; "isotope left where H2O ~0": none.
+
+Results (2026-12-16, `f1216_*` logs, `notes/check_1215.py` against `pre1215_*`; `flux_clar_2023011500`
+against `testC_…`): all 8 runs status 0; model fields identical in all; H2O bulk = model as
+before (round-off; MOSAiC `LWSNOW`: bookkeeping, fixed below); tags < 0
+and tags > bulk: none; **"isotope left where H2O ~0": none in all 8** (was cloud water up to
+1.7e-6 and rain to −7e-10); test D (f = 0.7) worst 6.5e-8 (was 1e-6). The surface and soil
+δ statistics are those of the flux form above (the baseline is older than it).
+Note: these runs still had the removed Thompson diagnostic compiled in (the restored
+`mp_thompson.F90` kept its old date, so `make` skipped it); it only wrote a text file and
+changed no value. The file has been touched so the next `make` rebuilds it.
+
+### Land stores only where there is land (2026-12-16; built and tested 2026-12-16)
+
+MOSAiC (all sea ice) showed `LWSNOW_H2O` 200 mm against the model's `LWSNOW` 43 mm. A
+bookkeeping error, not physics: `wtr_host_land_init` filled the sets' land stores from the
+model's `weasd` in every column, and the output wrote `weasd` as the model's `LWSNOW` in every
+column. Over sea ice `weasd` is the snow on the ice; Noah-MP does not run there, so the set's
+store never changed while the model's snow did.
+**Fix** (`scm/src/scm_water_tracers.F90`, `lnd_stores`): the model's land stores are 0 in a
+column with no land, by the model's own rule for `dry(i)` in `GFS_surface_composites_pre`
+(`landfrac` > 0 with `frac_grid`, else `slmsk` = 1). Used by both the set-up and the output, so
+over sea ice the sets' and the model's land stores are both 0. Host code only; no model value
+and no `.meta` change (`make` only).
+Not done (kept for the 3D UFS model): an isotope store for the snow and ice on sea ice, after
+CICE's `ice_isotope.F90` (`update_isotope`); until then sea-ice sublimation keeps the ocean
+ratio (stand-in, documented).
+
+Tests to run: MOSAiC-AMPS (expect `LWSNOW` = `LWSNOW_H2O` = 0; all else as `f1216`), and
+gabls3_noahmp, flux_clar_2022081500 (land: expect identical to `f1216`).
+
+Results (`f1216b_*` logs, check against `pre1215_*`): all 3 status 0. MOSAiC: land stores of
+the H2O set = model (`LWSNOW` 0 = 0; was 160 mm apart); the only model output fields that
+changed are the four land-store diagnostics, now 0 (before: `weasd`, the soil default and
+the fill value ~1e21 for canopy and aquifer, none of them Noah-MP water); everything else as
+`f1216`, "isotope left": none. gabls3 and flux_clar_2022081500: model fields identical, all
+checks as `f1216`. The rebuilt executable no longer has the Thompson diagnostic.
+
+### Wider tests, and negative isotope water clipped to 0 (2026-12-17; built and tested 2026-12-17)
+
+13 more runs (`f1217_*` logs), all status 0: test D with f = 0.3 (new
+`input_wtrD03.nml`) on gabls3_noahmp, flux_clar_2022081500, twpice, MOSAiC-AMPS (worst
+2.6e-8; the 6e-6 of `LWSNOW_H2O_COL` in clar is against a store of 4e-28 mm, no snow); land
+sites flux_chaz_2023011500, flux_voor/redf/wars/onta_2023031400, flux_stat_2026112500 against
+their older outputs (copied to `pre1217_*`; model fields identical); MOSAiC-SS, COMBLE,
+atomic_Jan16T22Jan18T06 (no baseline). H2O bulk = model in all; "isotope left": none in all.
+Flux δD −18 to −141 ‰; voor +36 ‰ (canopy evaporation of rain formed from vapour that starts
+at δ = 0, the known limit). Check script: skips the baseline statistics of outputs without
+isotope fields.
+
+**Found:** HDO and H218O vapour below 0 where the model and H2O are at Thompson's floor
+(1e-10) in wars, onta, stat, voor (HDO down to −4.8e-5, H218O −4.6e-6; stat 310 points).
+Traced with temporary prints (removed) through forcing, PBL and Thompson in flux_wars, step
+114, level 1: the case forcing takes 6.6e-5 kg/kg more vapour than the level holds (these
+four cases dry the lowest ~15 levels to 0 for hours, every 10-min step; a case-generation
+problem); the model vapour goes into debt, the isotopes with it at δ ≈ 0; surface evaporation
+(δD ≈ −49 ‰) repays most of it with lighter water; Thompson then creates water to lift the
+model to 1e-10 and gives the isotopes the same amount at the column ratio, so each isotope
+keeps the rest of its debt. Every step conserves mass; H2O is exact.
+**Fix** (`scm/src/scm_water_tracers.F90`, `wtr_host_clip`): after the physics, negative
+water of the isotope bulk sets (all phases) is set to 0, before the tags are clipped to
+[0, bulk]: iCESM's rule, `qneg3` with qmin = 0 for every water tracer
+(iCESM1.3 `physpkg.F90` l.1919–1926, after `wtrc_mass_fixer`; iCESM states that this
+does not conserve mass). Not taken: iCESM's cap at 1.5 × the H2O tracer (never reached in our runs) and
+`wtrc_mass_fixer` (our H2O set already equals the model). Host code only, `make` only.
+
+Tests to run: flux_wars, flux_onta, flux_stat, flux_voor (expect no isotope < 0; model
+fields identical), and gabls3_noahmp, twpice, flux_clar_2022081500 (expect identical to the
+`f1217`/`f1216b` runs: the clip never acts there).
+
+Results (`f1217c_*` logs, check against `pre1217_*`): all 7 status 0; model fields identical
+in all; H2O bulk = model; tags < 0, tags > bulk, "isotope left": none in all. wars, onta, stat,
+voor: no isotope value < 0 anywhere (was down to −4.8e-5). gabls3: identical. twpice and
+clar: the clip acts only on round-off, negative isotope condensate of 1e-20 to 1e-26 → 0
+(twpice's land-store fields differ only because its baseline is older than the land-store
+fix: fill values then, 0 now). The executable has no diagnostic left.
+
+
 ---
 
 ## 8. Next steps
 
-1. **Phase 2, next steps**: step 12 (Noah-MP, §7) is built and tested; step 13 (ocean
-   Craig-Gordon with `wiso_kmol`, sea ice) is written, to build and test; then step 2b (kinetic
-   effects in convective ice).
+1. **Phase 2, next steps**: steps 12 (Noah-MP) and 13 (ocean Craig-Gordon with `wiso_kmol`, sea
+   ice) are built, tested and merged with NCAR `main` (2026-12-10, §7); step 2b (kinetic effect
+   for ice, convective liquid/ice split) and steps 2c and 2d (rain–vapour exchange, kinetic
+   effect of rain evaporation) are built and tested.
    (The known limit of step 7b, tracer vapour fixed after the PBL borrowing instead of before,
-   is closed by the fix of 2026-11-25.)
+   is closed by the fix of 2026-11-25.) Tests C and D pass at f = 0.3, 0.5, 0.7 and 0.9 on ocean,
+   land, prescribed-flux land and sea ice (2026-12-10, §7). Next: the convective ratio limiter
+   (§7, open points).
 2. Then the other schemes, one at a time, one commit each. After each scheme, the bulk set must
    still equal the model water, and in test mode (test C) every tag must still equal the bulk set.
 3. **Phase 4, isotopes**: the places below are correct for water and tags (α = 1) but need a
@@ -1190,11 +1806,11 @@ by hand, or follow a rule that is only right for α = 1:
 | Where | Now | For isotopes |
 |---|---|---|
 | Deep and shallow convection: detrained cloud water split into ice and liquid with the model's fraction `tem1` | Same ratio for both phases (non-fractionating) | If freezing gets an α, make the split a `wtr_transfer` from liquid to ice with an α hook (`wtr_proc_freeze`, new) |
-| Deep and shallow convection: updraft condensate `wrt` | One `wtr_transfer` per level with `wtr_proc_cond_liq` at all temperatures | Below freezing the updraft condensate is partly ice: choose `wtr_proc_dep_ice` (kinetic effect at ice supersaturation) by temperature, like the PBL dew/frost |
+| Deep and shallow convection: updraft condensate `wrt` | One `wtr_transfer` per level with `wtr_alpha_mixed`: liquid and ice α (with the kinetic effect) weighted by the scheme's own ice fraction (step 2b) | Done. The downdraft condensation (`samfdeepcnv`, supersaturated downdraft) still uses the liquid α |
 | Deep and shallow convection: rain `pwo × wrt` and detrained cloud water `dellal × wrt` | Both take the condensate ratio of the level | Unchanged, as long as there is no fractionation between rain and cloud water in the updraft |
 | Convection interface values `ctro` and PBL parcel scaling `wqt × wqm1/wqm0` | Rebuild values from the model, not moves of water | Unchanged |
 | Water the model creates (no ratio to follow): convection `ctro` where the model vapour is ≤ 1e-7 (fix of 2026-11-24), water taken from an updraft parcel that holds ≤ 0, Thompson floors (`wrv`), forcing overdraw | Column vapour ratio of the set over levels with vapour > 0 (`wtr_col_ratio`; fix after step 11); isotope bulk sets over levels with vapour > 1e-7 and reset with the model at Thompson's negative-vapour reset (fix of 2026-11-23) | Column ratio: for an isotope set that is its mean isotope ratio. Open: `wrv` inside the Thompson column routine still uses q > 0 for isotope bulk sets |
 | Photochemistry: loss `tracer × f` | Same as `wtr_transfer` of `(1 − f) × q`, no α | Methane oxidation and the photolysis loss fractionate: give the source `S` of an isotope set its own isotope ratio, and the loss an α hook (`wtr_transfer` call) |
 | `wtr_transfer` not capped (step 11) | Where the model drives a store negative, the tracer follows at the same ratio | Decided in step 2a: α is applied only when part of a store moves (f < 1); a store emptied or overdrawn moves at the source ratio without α |
-| Thompson: all exchanges other than vapour–ice/snow/graupel (`wtr_net`) | One net, non-fractionating change per level | Rain evaporation already has its own call (`wtr_proc_evap_liq`); partial re-equilibration of falling rain with the vapour (Stewart 1975) is not included |
-| Surface evaporation and dew/frost (PBL) | α hook at dew/frost; land: from the Noah-MP tracer stores (step 12, Craig-Gordon soil evaporation); ocean: Craig-Gordon, sea ice: ocean ratio (step 13, not yet tested) | Prescribed-flux cases (`_ps` suite): still δ = 0 |
+| Thompson: all exchanges other than vapour–ice/snow/graupel (`wtr_net`) | One net, non-fractionating change per level | Rain evaporation has its own call with the kinetic effect (step 2d) and rain exchanges with the vapour after it (step 2c) |
+| Surface evaporation and dew/frost (PBL) | α hook at dew/frost; land: from the Noah-MP tracer stores (step 12; soil evaporation in iCLM's flux form since 2026-12-15); ocean: iCESM's flux form, sea spray at the ocean ratio (assumption), sea ice: ocean ratio (step 13, 2026-12-15) | Prescribed-flux cases (`_ps` suite): still δ = 0 |

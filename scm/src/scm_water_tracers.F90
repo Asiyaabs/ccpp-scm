@@ -77,7 +77,9 @@ contains
   !!    level with model vapour near 0 cannot amplify the isotope's own ratio there
   !!  - tags: drying (dqv < 0) removes vapour at the tag ratio; moistening adds nothing,
   !!    because advected vapour did not evaporate in the column.
-  !!    Test mode wtr_tag_moisten = .true.: tags get + dqv like the bulk set (x wtr_init_frac in the fraction test).
+  !!    Test mode wtr_tag_moisten = .true.: tags get the forcing of their bulk set: + dqv
+  !!    (x wtr_init_frac in the fraction test), and isotope tags lose vapour at their own ratio
+  !!    when dqv < 0, as the isotope bulk set does.
   subroutine wtr_host_forcing(scm_state, Model)
     use scm_type_defs, only: scm_state_type
     use GFS_typedefs,  only: GFS_control_type
@@ -88,12 +90,15 @@ contains
     integer  :: s, i, k, iv, iwv
     real(dp) :: dqv, qv_old
     real(dp) :: wrc(scm_state%n_cols)
-    logical  :: iso_bulk
+    logical  :: iso_bulk, h2o, tag_test
 
     iwv = scm_state%water_vapor_index
     do s = 1, Model%wtr_nset
       iv = Model%wtr_idx(s,1)
-      iso_bulk = Model%wtr_kind(s) == wtr_kind_bulk .and. Model%wtr_species(s) /= wtr_species_h2o
+      h2o      = Model%wtr_species(s) == wtr_species_h2o
+      tag_test = Model%wtr_kind(s) == wtr_kind_tag .and. wtr_host_cfg%tag_moisten
+      ! isotope bulk sets, and isotope tags in test mode: drying at the own ratio, column ratio beyond
+      iso_bulk = .not. h2o .and. (Model%wtr_kind(s) == wtr_kind_bulk .or. tag_test)
       if (iso_bulk) then
         do i = 1, scm_state%n_cols
           wrc(i) = wtr_col_ratio(scm_state%state_tracer(i,:,iwv,1) - scm_state%dt*scm_state%qv_force_tend(i,:), &
@@ -103,10 +108,9 @@ contains
       do k = 1, scm_state%n_levels
         do i = 1, scm_state%n_cols
           dqv = scm_state%dt*scm_state%qv_force_tend(i,k)
-          if (Model%wtr_kind(s) == wtr_kind_bulk .and. &
-              (Model%wtr_species(s) == wtr_species_h2o .or. dqv >= 0.0_dp)) then
+          if (Model%wtr_kind(s) == wtr_kind_bulk .and. (h2o .or. dqv >= 0.0_dp)) then
             scm_state%state_tracer(i,k,iv,1) = scm_state%state_tracer(i,k,iv,1) + dqv
-          else if (Model%wtr_kind(s) == wtr_kind_tag .and. wtr_host_cfg%tag_moisten) then
+          else if (tag_test .and. (h2o .or. dqv >= 0.0_dp)) then
             scm_state%state_tracer(i,k,iv,1) = scm_state%state_tracer(i,k,iv,1) + dqv*Model%wtr_tag_frac
           else if (dqv < 0.0_dp) then
             qv_old = scm_state%state_tracer(i,k,iwv,1) - dqv
@@ -121,8 +125,15 @@ contains
     end do
   end subroutine wtr_host_forcing
 
-  !> After the physics: 0 <= tag <= its bulk (the bulk set, or the model water if there is
-  !! no bulk set), phase by phase. Bulk sets are not clipped: they are the check.
+  !> After the physics, phase by phase:
+  !!  - isotope bulk sets: negative water is set to 0, as iCESM's qneg3 with qmin = 0 for
+  !!    every water tracer (iCESM1.3 physpkg.F90, tphysbc, after wtrc_mass_fixer; this
+  !!    does not conserve the isotope's mass, as the model's own floors do not conserve
+  !!    water). Only where the model water itself went negative, e.g. a forcing that takes
+  !!    more vapour than a level holds: the debt the isotope keeps after the model's floor
+  !!    refills it (2026-12-17)
+  !!  - tags: 0 <= tag <= its bulk (the bulk set, or the model water if there is no bulk set)
+  !! The H2O bulk set is not clipped: it is the check.
   subroutine wtr_host_clip(scm_state, Model)
     use scm_type_defs, only: scm_state_type
     use GFS_typedefs,  only: GFS_control_type
@@ -131,6 +142,14 @@ contains
     type(GFS_control_type), intent(in)    :: Model
 
     integer :: s, p, itrc, iref
+
+    do s = 1, Model%wtr_nset
+      if (Model%wtr_kind(s) /= wtr_kind_bulk .or. Model%wtr_species(s) == wtr_species_h2o) cycle
+      do p = 1, Model%wtr_nphase
+        itrc = Model%wtr_idx(s,p)
+        scm_state%state_tracer(:,:,itrc,1) = max(0.0_dp, scm_state%state_tracer(:,:,itrc,1))
+      end do
+    end do
 
     do s = 1, Model%wtr_nset
       if (Model%wtr_kind(s) /= wtr_kind_tag) cycle
@@ -152,7 +171,10 @@ contains
   end subroutine wtr_host_clip
 
   !> Model water of the Noah-MP land stores of column i (mm): canopy, snow, soil layers, aquifer
-  !! (the stores of water_tracers_land, as in Noah-MP's water balance check)
+  !! (the stores of water_tracers_land, as in Noah-MP's water balance check). 0 where the column
+  !! has no land, by the rule of GFS_surface_composites_pre for dry(i) (landfrac > 0 with
+  !! frac_grid, else slmsk = 1): Noah-MP does not run there, and weasd is the snow on sea ice
+  !! (2026-12-16)
   subroutine lnd_stores(physics, i, wl)
     use scm_type_defs, only: physics_type
     type(physics_type), intent(in)  :: physics
@@ -160,8 +182,18 @@ contains
     real(dp),           intent(out) :: wl(:)
     integer  :: k, km
     real(dp) :: dz
+    logical  :: land
 
     associate (Model => physics%Model, Sfcprop => physics%Sfcprop)
+      if (Model%frac_grid) then
+        land = Sfcprop%landfrac(i) > 0.0_dp
+      else
+        land = nint(Sfcprop%slmsk(i)) == 1
+      end if
+      if (.not. land) then
+        wl = 0.0_dp
+        return
+      end if
       km = Model%lsoil_lsm
       wl(1) = Sfcprop%canliqxy(i) + Sfcprop%canicexy(i)
       wl(2) = Sfcprop%weasd(i)

@@ -8,10 +8,10 @@ They answer questions the model water alone cannot:
   precipitation.
 - **What isotopic signal does it carry?** *Water isotopes* (HDO, H₂¹⁸O) follow the same
   paths as the water, with fractionation at phase changes. This lets the model be compared
-  with isotope observations. (Equilibrium fractionation in place; kinetic effects and
-  surface isotope values next.)
+  with isotope observations. (Equilibrium fractionation and surface isotope values over land,
+  ocean and sea ice in place; kinetic effects for ice and rain evaporation and rain–vapour exchange (steps 2b–2d) in place.)
 
-This branch adds water tracers to CCPP-SCM v8.0.0 (merged with NCAR `main` on 2026-11-30) with the
+This branch adds water tracers to CCPP-SCM v8.0.0 (merged with NCAR `main` on 2026-11-30 and 2026-12-10) with the
 `SCM_GFS_v17_p8_ugwpv1` suite,
 following the iCESM / iCAM approach.
 
@@ -38,6 +38,12 @@ following the iCESM / iCAM approach.
 > isotope sets evaporate with Craig-Gordon (skin temperature and humidity from NSST,
 > wind-dependent kinetic effect); over sea ice they sublimate without fractionation. See
 > [Ocean and sea ice](#ocean-and-sea-ice).
+>
+> **Surface isotope fluxes in iCESM's flux form (2026-12-15; built and tested 2026-12-16, all 9 tests pass):** open water
+> now uses iCESM's ocean flux formula with NSST's own exchange coefficient and humidities, sea
+> spray evaporates without fractionation (an assumption, see below), and soil evaporation uses
+> iCLM's flux form with Noah-MP's own ground-evaporation parts (Noah-MP passes them out; its
+> results do not change).
 
 ---
 
@@ -113,7 +119,7 @@ tracers are off.
 | Option | Default | Meaning |
 |---|---|---|
 | `tagging` | `.false.` | Master switch |
-| `wtr_species` | `'H2O'` | Species to carry: any of `H2O`, `HDO`, `H218O` (isotopes: equilibrium fractionation only, see [Roadmap](#roadmap)) |
+| `wtr_species` | `'H2O'` | Species to carry: any of `H2O`, `HDO`, `H218O` (isotopes: equilibrium fractionation and surface values, see [Roadmap](#roadmap)) |
 | `wtr_tag_names` | `'COL'` | Names of the tags (up to 10) |
 | `wtr_tag_source` | `'surface'` | Where each tag's water enters: `surface` = surface evaporation in the column |
 | `wtr_bulk_check` | `.true.` | Carry the `H2O` bulk check set |
@@ -150,6 +156,10 @@ each set (`_<set>` added to the name):
 | `LESOIL_<set>`, `LESNOW_<set>`, `LDEW_<set>` | bare-soil evaporation, snow sublimation, dew and frost onto the land | kg m-2 s-1 |
 | `LPRCP_<set>` | precipitation reaching the land in this step (the previous step's precipitation) | kg m-2 s-1 |
 
+The land stores (model and sets) are 0 in a column with no land (`landfrac` = 0 with
+`frac_grid`, else `slmsk` ≠ 1), where Noah-MP does not run. The snow on sea ice is not a
+tracer store: sea-ice sublimation uses the ocean ratio (see [Ocean and sea ice](#ocean-and-sea-ice)).
+
 The δ of a store or flux is `1000 × (field_HDO / field_H2O − 1)`. For example, the δD of the
 transpiration is `1000 × (LETRAN_HDO / LETRAN_H2O − 1)`, and the share of the transpiration
 made of water from tag `COL` is `LETRAN_H2O_COL / LETRAN_H2O`.
@@ -184,6 +194,13 @@ samfshalcnv) transport the vapour tracers, like other generic tracers; the trace
 not transported, like the model condensate. The PBL scheme
 (satmedmfvdifq) mixes them too, and the surface evaporation enters their vapour (`qv_<set>`).
 
+After each physics step, negative water of the isotope sets (`HDO`, `H218O`, all phases) is
+set to 0, as iCESM does (`qneg3` with a minimum of 0 for every water tracer). This only acts
+where the model water itself went below 0, e.g. when a case's forcing takes more vapour than a
+level holds and the model then refills it to its floor; there it does not conserve the
+isotope's mass (as the model's floor does not conserve water). Tags stay between 0 and their
+bulk set; the H2O bulk set is never clipped.
+
 ---
 
 ## Land (Noah-MP)
@@ -199,9 +216,9 @@ stores before and after and the fluxes Noah-MP returns, once per set:
 | Throughfall, drip, melt, infiltration, drainage, recharge | store to store, top down | none (one net move per interface) |
 | Canopy evaporation | canopy | none (caught rain evaporates fully) |
 | Transpiration | soil layers, by Noah-MP's root uptake | none (roots take soil water as it is) |
-| Bare-soil evaporation | top soil layer | Craig-Gordon, kinetic exponent 0.67 |
+| Ground (soil) evaporation | top soil layer | iCLM flux form (see below), kinetic exponent 0.67 |
 | Snow sublimation | snow pack | none (layer by layer) |
-| Dew and frost | from the lowest model layer | equilibrium α (liquid / ice) |
+| Dew and frost | from the lowest model layer | on leaves and snow: equilibrium α (liquid / ice); on soil (isotopes): iCLM flux form |
 | Runoff, baseflow | top soil (rain first) / aquifer | none |
 
 The surface flux each set gives the air over land then comes from these fluxes:
@@ -211,6 +228,18 @@ The surface flux each set gives the air over land then comes from these fluxes:
 | `H2O` bulk set | Noah-MP's `evap` (unchanged) |
 | Isotope bulk set | sum of its land fluxes (so with its own surface δ) |
 | Tag | all of the land evaporation (H2O: `evap`, unchanged; isotopes: at the composition of the isotope bulk set's flux) |
+
+**Ground evaporation of isotopes (2026-12-15).** As in iCLM (iCESM1.2 `clm4_0`,
+`BareGroundFluxesMod`, `CanopyFluxesMod`), the flux of an isotope is written as a conductance times
+a vapour difference, F_i = G k (e_g R_soil/α − e_a R_a), with k = (D_i/D)^0.67 (Merlivat 1978) and
+α = α_l(T_ground) (α = k = 1 for evaporation of frozen ground). Noah-MP splits its ground
+evaporation into a part under the canopy (into the canopy air, vapour pressure `eah`) and a bare
+part (into the air above); it now passes out the conductance and ground vapour pressure of each
+part, so with R = α = k = 1 the formula gives Noah-MP's own ground evaporation exactly. The isotope
+ratio of the canopy air comes from its steady state (exchange with the air above, canopy
+evaporation, transpiration and the ground flux), as iCLM's `HydrologyTracerCanopy`. There is no
+1/(1 − h) and no limit: near saturation the flux can be small or even upward for the water and
+downward for an isotope, as in iCESM.
 
 Every set also keeps its own water in the land stores. For a tag this is the tagged water that
 fell as precipitation and soaked in, so `LETRAN_H2O_COL / LETRAN_H2O` is the share of the
@@ -244,10 +273,11 @@ proportions as the model's composite `evap`:
 
 | Part | Rule |
 |---|---|
-| Open-water evaporation | Craig-Gordon: R_E = (1 − k) (R_ocean/α_l(T_s) − h R_v) / (1 − h), with T_s the NSST skin temperature, h = q₁/q_sat(T_s) as in NSST's own flux, R_v the lowest-layer vapour ratio of the species' bulk set, and 1 − k the wind-dependent kinetic factor of Merlivat & Jouzel (1979) (`wiso_kmol`) |
+| Open-water evaporation (diffusive) | iCESM's flux form (`wiso_flxoce`): F_i = (C_H U) (1 − k) (q_s(T_s) R_ocean/α_l(T_s) − q_i), with NSST's own exchange C_H U (`chh_wat`/ρ), q_s (`qss_wat`) and skin temperature T_s, q_i the set's lowest-layer vapour, and 1 − k the wind-dependent kinetic factor of Merlivat & Jouzel (1979) (`wiso_kmol`). Any sign (dew over water uses the same formula, as in iCESM) |
+| Sea spray | the rest of NSST's `evap_wat` (spray term, `lseaspray`): no fractionation, at the ocean ratio (an **assumption**, the hypothesis of Thurnherr et al. 2020; iCESM has no spray) |
 | Sea-ice sublimation | no fractionation, at the ocean ratio |
-| Dew and frost on water or ice | each set at its own lowest-layer ratio × α (liquid or ice by the air temperature) |
-| Tags | upward parts at the isotope flux of the bulk set (a tag gets all surface evaporation) |
+| Frost on ice | each set at its own lowest-layer ratio × α (liquid or ice by the air temperature) |
+| Tags | the net flux of the bulk set × `wtr_tag_frac` where it is upward, × the tag's share of the bulk set's vapour where it is downward (as the H2O tags) |
 
 H2O sets (bulk and tags) are unchanged: they still get the model's `evap`. Cases with prescribed
 surface fluxes (SGP, LASSO, `_ps` suite) do not run `GFS_surface_composites_post`, so there
@@ -338,13 +368,19 @@ and `physics/tools/water_isotopes.F90` (fractionation factors, ported from iCESM
 | Schemes | water photochemistry | ✅ |
 | Schemes | Noah-MP land: tracer land stores, land isotope values | ✅ |
 | Schemes | ocean (Craig-Gordon) and sea ice: isotope surface fluxes | ✅ done (2026-12-09) |
+| Schemes | ocean and soil evaporation in iCESM's flux form, sea spray, Noah-MP ground-evaporation outputs | written 2026-12-15, to build and test |
 | Isotopes | Step 1: HDO and H₂¹⁸O sets, no fractionation (α = 1, δ = 0 everywhere) | ✅ |
 | Isotopes | Step 2a: equilibrium fractionation (liquid, ice); tested on `twpice`, SGP A and X, MOSAiC, NYS Mesonet cases | ✅ |
 | Isotopes | Land surface values (Craig-Gordon soil evaporation, transpiration) | ✅ |
 | Isotopes | Ocean surface values (Craig-Gordon), sea ice | ✅ done (2026-12-09) |
-| Isotopes | Kinetic effects in clouds (step 2b) | ⏳ |
+| Isotopes | Step 2b: kinetic effect for ice growing from vapour; liquid/ice split of convective condensate | ✅ done (2026-12-10) |
+| Isotopes | Steps 2c, 2d: rain–vapour exchange, kinetic effect of rain evaporation | ✅ done (2026-12-10) |
 
 Each scheme is accepted only when the `H2O` bulk set still equals the model water.
+Tags are checked with the tag tests: tags started equal to their bulk set (test C), or at a
+fraction f of it (test D), must stay so in every field. Both pass with isotopes and land, at
+f = 0.3, 0.5, 0.7 and 0.9, on ocean, land and sea-ice cases (2026-12-10; details in
+`README_water_tracers_changes.md`, §7).
 
 ---
 
@@ -352,10 +388,16 @@ Each scheme is accepted only when the `H2O` bulk set still equals the model wate
 
 - Brady, E., et al. (2019). The connected isotopic water cycle in the Community Earth System
   Model version 1. *JAMES*, 11, 2547–2566.
+- Thurnherr, I., et al. (2020). Meridional and vertical variations of the water vapour isotopic
+  composition in the marine boundary layer. *Atmos. Chem. Phys.*, 20, 5811–5835.
 - Craig, H., and L. I. Gordon (1965). Deuterium and oxygen 18 variations in the ocean and the
   marine atmosphere. *Stable Isotopes in Oceanographic Studies and Paleotemperatures*, 9–130.
+- Jouzel, J., and L. Merlivat (1984). Deuterium and oxygen 18 in precipitation: modeling of the
+  isotopic effects during snow formation. *J. Geophys. Res.*, 89, 11749–11757.
 - Merlivat, L., and J. Jouzel (1979). Global climatic interpretation of the deuterium-oxygen 18
   relationship for precipitation. *J. Geophys. Res.*, 84, 5029–5033.
+- Lee, J.-E., and I. Fung (2008). "Amount effect" of water isotopes and quantitative analysis of
+  post-condensation processes. *Hydrol. Process.*, 22, 1–8.
 - Mathieu, R., and T. Bariac (1996). A numerical model for the simulation of stable isotope
   profiles in drying soils. *J. Geophys. Res.*, 101, 12685–12696.
 - Wong, T. E., J. Nusbaumer, and D. C. Noone (2017). Evaluation of modeled land-atmosphere

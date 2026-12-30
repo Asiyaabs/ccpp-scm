@@ -230,8 +230,22 @@ def centered_diff_derivative(y, dx):
         message = 'An even number of points was passed into centered_diff_derivative'
         logging.exception(message)
         raise Exception(message)
-    
+
     return deriv
+
+########################################################################################
+#
+########################################################################################
+def hybrid_pressure_profile(nc_file, ps):
+    #actual interface and layer pressures (Pa, surface first) of the hybrid sigma-pressure
+    #grid at a column with surface pressure ps (Pa). The history-file pfull/phalf
+    #coordinates are only the reference profile (ps = 1000 hPa), the same at every point.
+    ak = np.asarray(getattr(nc_file, "ak"), dtype=np.float64)[::-1]
+    bk = np.asarray(getattr(nc_file, "bk"), dtype=np.float64)[::-1]
+    p_i = ak + bk*float(ps)
+    #layer pressure as in the SCM's own vertical grid (gmtb_scm_vgrid)
+    p_l = ((1.0/(rocp+1.0))*(p_i[:-1]**(rocp+1.0) - p_i[1:]**(rocp+1.0))/(p_i[:-1] - p_i[1:]))**(1.0/rocp)
+    return (p_i, p_l)
 
 ########################################################################################
 #
@@ -517,7 +531,7 @@ def find_loc_indices_UFS_history(loc, dir, lam):
         raise Exception(message)
     else:
         #longitude = (n rows of latitude, 2*n columns of longitude), i index increases toward EAST; rows are circles of latitude, columns are meridians
-        #latitude  = (n rows of latitude, 2*n columns of longitude), j index increases toward NORTH; rows are circles of latitude, columns are meridians
+        #latitude  = (n rows of latitude, 2*n columns of longitude), rows are circles of latitude, columns are meridians; the row index may increase toward NORTH or SOUTH (GDAS Gaussian files: SOUTH), so dy below is signed
         neighbors = np.mgrid[-n_forcing_halo_points:n_forcing_halo_points+1,-n_forcing_halo_points:n_forcing_halo_points+1]
         neighbors[0,:,:] = neighbors[0,:,:] + i
         neighbors[1,:,:] = neighbors[1,:,:] + j
@@ -563,7 +577,10 @@ def find_loc_indices_UFS_history(loc, dir, lam):
              northern_ii_index = neighbors[0,ii+1,jj]
              current_jj_index  = neighbors[1,ii,jj]
              dy[ii,jj] = haversine_distance(latitude[current_ii_index,current_jj_index],longitude[current_ii_index,current_jj_index],latitude[northern_ii_index,current_jj_index],longitude[northern_ii_index,current_jj_index])
-    
+             #the next row is not always further north (GDAS Gaussian files run north to south); sign dy so that d/dy is northward
+             if latitude[northern_ii_index,current_jj_index] < latitude[current_ii_index,current_jj_index]:
+                 dy[ii,jj] = -dy[ii,jj]
+
     return (i,j,longitude[i,j], latitude[i,j], dist[i,j], theta_deg, neighbors, dx, dy)
 
 ########################################################################################
@@ -761,9 +778,7 @@ def get_IC_data_from_UFS_history(dir, i, j, lam, tile):
     
     nc_file = Dataset('{0}/{1}'.format(dir,filename))
     
-    pfull   = nc_file['pfull'][::-1]*100.0
-    phalf   = nc_file['phalf'][::-1]*100.0
-    nlevs   = len(pfull)
+    nlevs   = len(nc_file.dimensions['pfull'])
     time    = nc_file['time'][0] #model hours since being initialized
     lon     = nc_file['lon'][i,j]
     lat     = nc_file['lat'][i,j]
@@ -777,7 +792,9 @@ def get_IC_data_from_UFS_history(dir, i, j, lam, tile):
     icmr    = nc_file['icmr'][0,::-1,i,j]
     pressfc = nc_file['pressfc'][0,i,j]
     tmp     = nc_file['tmp'][0,::-1,i,j]
-    
+    #actual pressures of this column (pfull/phalf are only the reference profile)
+    (phalf, pfull) = hybrid_pressure_profile(nc_file, pressfc)
+
     delz = np.asarray(delz)
     zh = np.zeros(nlevs)
     zh[0] = 0.5*delz[0]
@@ -1932,7 +1949,7 @@ def expand_neighbors_for_geostrophic_balance(dir, hist_i, hist_j, neighbors, dx,
         raise Exception(message)
     else:
         #longitude = (n rows of latitude, 2*n columns of longitude), i index increases toward EAST; rows are circles of latitude, columns are meridians
-        #latitude  = (n rows of latitude, 2*n columns of longitude), j index increases toward NORTH; rows are circles of latitude, columns are meridians
+        #latitude  = (n rows of latitude, 2*n columns of longitude), rows are circles of latitude, columns are meridians; the row index may increase toward NORTH or SOUTH (GDAS Gaussian files: SOUTH), so dy below is signed
         new_neighbors = np.mgrid[-n_geo_halo_points:n_geo_halo_points+1,-n_geo_halo_points:n_geo_halo_points+1]
         new_neighbors[0,:,:] = new_neighbors[0,:,:] + hist_i
         new_neighbors[1,:,:] = new_neighbors[1,:,:] + hist_j
@@ -1963,7 +1980,10 @@ def expand_neighbors_for_geostrophic_balance(dir, hist_i, hist_j, neighbors, dx,
              northern_ii_index = new_neighbors[0,ii+1,jj]
              current_jj_index  = new_neighbors[1,ii,jj]
              new_dy[ii,jj] = haversine_distance(latitude_all[current_ii_index,current_jj_index],longitude_all[current_ii_index,current_jj_index],latitude_all[northern_ii_index,current_jj_index],longitude_all[northern_ii_index,current_jj_index])
-    
+             #the next row is not always further north (GDAS Gaussian files run north to south); sign dy so that d/dy is northward
+             if latitude_all[northern_ii_index,current_jj_index] < latitude_all[current_ii_index,current_jj_index]:
+                 new_dy[ii,jj] = -new_dy[ii,jj]
+
     return (n_geo_halo_points, new_neighbors, new_dx, new_dy)
 
 def get_UFS_forcing_data_advective_tendency(dir, i, j, tile, neighbors, dx, dy, nlevs, lam, save_comp_data, vertical_method, geos_wind_forcing, wind_nudge, geo_pts, geo_neighbors, geo_dx, geo_dy, use_actual_geos_wind):
@@ -2004,6 +2024,7 @@ def get_UFS_forcing_data_advective_tendency(dir, i, j, tile, neighbors, dx, dy, 
     presi = np.zeros((n_filesA,nlevs+1))
     pressfc = np.zeros((n_filesA,npts,npts))
     delz = np.zeros((n_filesA,nlevs,npts,npts))
+    pres_col = np.zeros((n_filesA,nlevs,npts,npts))
     if(geos_wind_forcing and use_actual_geos_wind):
         temp_geo = np.zeros((n_filesA,nlevs,npts_geo,npts_geo))
         qv_geo = np.zeros((n_filesA,nlevs,npts_geo,npts_geo))
@@ -2030,7 +2051,9 @@ def get_UFS_forcing_data_advective_tendency(dir, i, j, tile, neighbors, dx, dy, 
                 qv[count-1,:,ii,jj]     = nc_file['spfh'][0,::-1,current_ii_index,current_jj_index]
                 pressfc[count-1,ii,jj]  = nc_file['pressfc'][0,current_ii_index,current_jj_index]
                 delz[count-1,:,ii,jj]   = -1*nc_file['delz'][0,::-1,current_ii_index,current_jj_index] #derive zh
-            
+                #actual layer pressures of this column (needed to put the gradients on pressure surfaces)
+                (_, pres_col[count-1,:,ii,jj]) = hybrid_pressure_profile(nc_file, pressfc[count-1,ii,jj])
+
         if (geos_wind_forcing and use_actual_geos_wind):
             for ii in range(npts_geo):
                 for jj in range(npts_geo):
@@ -2040,9 +2063,25 @@ def get_UFS_forcing_data_advective_tendency(dir, i, j, tile, neighbors, dx, dy, 
                     qv_geo[count-1,:,ii,jj]     = nc_file['spfh'][0,::-1,current_ii_index,current_jj_index]
                     hgtsfc[count-1,ii,jj]       = nc_file['hgtsfc'][0,current_ii_index,current_jj_index]
         
-        pres[count-1,:] = nc_file['pfull'][::-1]*100.0
-        presi[count-1,:] = nc_file['phalf'][::-1]*100.0
-    
+        #actual pressures of the centre column (pfull/phalf are only the reference profile)
+        (presi[count-1,:], pres[count-1,:]) = hybrid_pressure_profile(nc_file, pressfc[count-1,n_forcing_halo_points,n_forcing_halo_points])
+
+    #horizontal gradients must be taken on constant-pressure surfaces, not along the hybrid model levels,
+    #which slope with the terrain and with surface-pressure gradients (at 500 hPa bk~0.38, so a 10 hPa
+    #difference in ps between columns moves a level by ~4 hPa). Interpolate every column of the stencil,
+    #in log p, to the layer pressures of the centre column before differencing. Where the centre pressure
+    #lies below a neighbour's lowest layer (neighbour on higher ground) the lowest value is used.
+    #The centre column is unchanged (it is interpolated onto itself).
+    for t in range(n_filesA):
+        lp_c = np.log(pres[t,:])
+        for ii in range(npts):
+            for jj in range(npts):
+                lp = np.log(pres_col[t,::-1,ii,jj]) #increasing, as np.interp needs
+                u_wind[t,:,ii,jj] = np.interp(lp_c, lp, u_wind[t,::-1,ii,jj])
+                v_wind[t,:,ii,jj] = np.interp(lp_c, lp, v_wind[t,::-1,ii,jj])
+                temp[t,:,ii,jj]   = np.interp(lp_c, lp, temp[t,::-1,ii,jj])
+                qv[t,:,ii,jj]     = np.interp(lp_c, lp, qv[t,::-1,ii,jj])
+
     #check for poor time resolution (e.g. if mean number of grid points traversed by the wind between data intervals is much larger than the number of grid points used for calculating the advective terms)
     # t=0
     # for k in range(u_wind.shape[1]):
