@@ -1183,7 +1183,8 @@ Physics merged with `e8f22e2b` (the commit NCAR's SCM uses), SCM with `57c485db`
   our namelists.
 - NCAR changes that could affect other cases or settings: Thompson initial condensate is converted
   back to moist values, shallow convection no longer resets the convective cloud and mass fluxes
-  where it is not active, and radiation is updated. The two cases below did not change.
+  where it is not active, and radiation is updated. Of the four cases below, only `MOSAiC-AMPS`
+  changed, slightly.
 - New test namelists: `input_wtrOFF.nml` (test A) and `input_wtrC.nml` (test C). New
   [user guide](README_water_tracers_user_guide.md).
 
@@ -1195,7 +1196,16 @@ Physics merged with `e8f22e2b` (the commit NCAR's SCM uses), SCM with `57c485db`
 | C: tag = bulk (relative difference) | ✅ ≤ 8.9e-8 | not run |
 | D: tag = 0.3 × bulk (relative difference) | ✅ ≤ 2.4e-8 | ✅ ≤ 2.5e-8 (`LWSNOW` 6.2e-6, almost no snow) |
 
-Not run after this merge: sea ice (`MOSAiC-AMPS`) and the `_ps` suite (`arm_sgp_summer_1997_A`).
+| Test | `MOSAiC-AMPS` (sea ice, 168 h) | `arm_sgp_summer_1997_A` (`_ps` suite, 96 h) |
+|---|---|---|
+| Output vs the version before the merge, tagging on | model changes slightly (T ≤ 0.007 K, `qv` ≤ 1.6e-7), see below | ✅ hourly model and H2O fields identical, except the land stores, which are now 0 (fix of 2026-12-16, not the merge); isotopes ≤ 5e-17 |
+| B: H2O bulk vs model water; 0 ≤ tag ≤ bulk | ✅ `qv` 0 | ✅ `qv` ≤ 1.2e-10 (output rounding) |
+| D: tag = 0.7 × bulk (relative difference) | ✅ ≤ 5.8e-8 | not run |
+
+`MOSAiC-AMPS` starts with cloud, so NCAR's Thompson fix (initial condensate converted back to moist
+values) acts there: at hour 0, new / old `ql` and `qi` = 1 − `qv` at every cloudy level (0.9992 to
+0.9994), and `qv` and `T` are identical. `twpice` and SGP A start without cloud. Use one version for
+all runs of a case that starts with cloud.
 
 ### Isotopes, step 2b: kinetic effect for ice (2026-12-10; built and tested)
 
