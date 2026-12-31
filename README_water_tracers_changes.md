@@ -1171,6 +1171,32 @@ are 0 commits behind NCAR `main` and pushed to the forks. Pushing needs a GitHub
 |---|---|
 | Tagging off, `flux_chaz_2022081500`, after `make` | ✅ 2026-12-10 (with the step 2b build): `output.nc` byte-identical to the baseline (`cmp`) |
 
+### Update to NCAR `main` of 2026-12-22 (merged, built and tested 2026-12-30)
+
+Physics merged with `e8f22e2b` (the commit NCAR's SCM uses), SCM with `57c485db`. This replaces the
+"0 commits behind" status of the 2026-12-10 update above.
+
+- Conflicts: `satmedmfvdifq.F` (NCAR's `if (.not. mlm)` around the `mfscuq` call, then our updraft
+  and downdraft tracer block, unchanged) and `satmedmfvdifq.meta` (both dependency lists kept).
+- **`mlm = .true.` is not supported with tagging.** `mfscuq_mlm` changes the tendencies of vapour,
+  cloud water, ice and snow directly and has no tracer code. It is off by default and in all
+  our namelists.
+- NCAR changes that could affect other cases or settings: Thompson initial condensate is converted
+  back to moist values, shallow convection no longer resets the convective cloud and mass fluxes
+  where it is not active, and radiation is updated. The two cases below did not change.
+- New test namelists: `input_wtrOFF.nml` (test A) and `input_wtrC.nml` (test C). New
+  [user guide](README_water_tracers_user_guide.md).
+
+| Test | `twpice` (594 h) | `flux_clar_2022081500` (48 h) |
+|---|---|---|
+| Output vs the version before the merge, tagging on | ✅ model 141 of 141, H2O sets 44 of 44, isotope sets 88 of 88 fields identical | ✅ 147 of 147, 44 of 44, 88 of 88 |
+| A: model fields, tagging on vs off | ✅ 127 of 127 identical | not run |
+| B: H2O bulk vs model water; 0 ≤ tag ≤ bulk | ✅ `qv` ≤ 9.3e-10 (output rounding) | ✅ `qv` 0 |
+| C: tag = bulk (relative difference) | ✅ ≤ 8.9e-8 | not run |
+| D: tag = 0.3 × bulk (relative difference) | ✅ ≤ 2.4e-8 | ✅ ≤ 2.5e-8 (`LWSNOW` 6.2e-6, almost no snow) |
+
+Not run after this merge: sea ice (`MOSAiC-AMPS`) and the `_ps` suite (`arm_sgp_summer_1997_A`).
+
 ### Isotopes, step 2b: kinetic effect for ice (2026-12-10; built and tested)
 
 Goal: ice that grows from vapour in supersaturated air takes up fewer heavy isotopes than in

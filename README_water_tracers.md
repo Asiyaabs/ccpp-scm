@@ -19,6 +19,7 @@ following the iCESM / iCAM approach.
 |---|---|
 | **SCM** | [Asiyaabs/ccpp-scm](https://github.com/Asiyaabs/ccpp-scm), branch `feature/water-tracers` |
 | **Physics** | [Asiyaabs/ccpp-physics](https://github.com/Asiyaabs/ccpp-physics), branch `feature/water-tracers` |
+| **User guide: all namelist options, example and test settings** | [`README_water_tracers_user_guide.md`](README_water_tracers_user_guide.md) |
 | **Change log and tests** | [`README_water_tracers_changes.md`](README_water_tracers_changes.md) |
 
 > **Status:** water tagging works in every scheme of the suite (PBL, shallow and deep
@@ -133,6 +134,13 @@ tracers are off.
 | `wtr_ocn_d18O` | `0.` | δ¹⁸O of the ocean surface water (‰), also used for sea ice |
 
 An invalid option stops the run with a message that starts with `water_tracers_config:`.
+What each option does, with example and test settings, is in the
+[user guide](README_water_tracers_user_guide.md).
+
+**Not supported: `mlm = .true.`** This physics namelist option (default `.false.`, new in NCAR
+`main` in December 2026) replaces the cloud-top downdraft mixing of `satmedmfvdifq` (`mfscuq`) by a
+Mixed-Layer Model (`mfscuq_mlm`). It moves vapour, cloud water, ice and snow without moving the
+tracers, so the tracers would no longer match the model water. Leave it off when tagging is on.
 
 ---
 
